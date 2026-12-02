@@ -2,7 +2,9 @@
 
 Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目标是识别我方球员的技术动作，将事件归属到球衣号码，并形成可保存、复核和导出的球员数据。
 
-当前 MVP 已跑通动作模型、人工复核和事件导出的工程闭环。Rangitoto 首轮的 40 段短片与 83 条人工记录已发布为证据感知的 v2 权威结果；原 `review.xlsx` 保持不可变，不需要再填写或运行 v1 提取。球员身份层已加入运行时数据契约和事件旁路适配器，但检测器、跟踪器和 OCR 引擎仍待接入；独立评估仍须使用未参与训练的另一场完整比赛，前端和 SQLite 暂不启动。
+当前 MVP 已跑通动作模型、人工复核和事件导出的工程闭环。Rangitoto 首轮的 40 段短片与 83 条人工记录已发布为证据感知的 v2 权威结果；原 `review.xlsx` 保持不可变，不需要再填写或运行 v1 提取。球员身份层已加入运行时数据契约和事件旁路适配器，但检测器、跟踪器、OCR、统计引擎、SQLite 和前端仍按阶段接入；独立评估仍须使用未参与训练的另一场完整比赛。当前详细状态、独立会话任务和执行顺序见 [项目状态](docs/PROJECT_STATUS.md)。
+
+本仓库的会话收尾规则见 [AGENTS.md](AGENTS.md)；通用的项目收尾、Git 推送与状态同步技能见 [.agents/skills/push-project-status/SKILL.md](.agents/skills/push-project-status/SKILL.md)。该技能不依赖 Spike-Trace 的目录、日志名或远端，可复制到其他 Git 或非 Git 项目使用。
 
 完整产品决策和后续路线见 [项目规划](docs/PROJECT_PLAN.md)。
 
@@ -26,6 +28,7 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 - 独立验证评估：对可见动作执行确定性事件匹配，生成一秒窗口分类指标、覆盖率、可见性排除和混淆诊断报告。
 - 分段推理对侧区间映射、裁剪、参数和解码异常统一 fail-closed 抛出验证错误；无裁剪的 non_rally 显式排除。
 - SoCal 独立验证提供显式路径 CLI 门禁（`freeze-validation-video`、`prepare-validation-rallies`、`init/validate/lock/verify-validation-truth`、`verify-validation-isolation`、`evaluate-validation`、`verify-validation`）。评估结果以不可覆盖的五文件 bundle 写入 `outputs/validation/socal-cup-c2-baseline/`：`metrics.json`、`confusion_matrix.csv`、`predicted-events.json`、`predicted-events.csv` 和 `run-manifest.json`。
+- 球员身份旁路 MVP：检测/轨迹/号码数据契约、多帧号码聚合，以及仅将已确认美国队号码关联到动作事件。
 
 ## SoCal Cup 独立验证（当前 Stage A）
 
@@ -113,7 +116,6 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 CSV 固定使用 UTF-8 BOM，缺少 BOM 的文件会被拒绝。
 
 完整的目录约束、提交边界和人工字段说明见 [data/validation/README.md](data/validation/README.md)。
-- 球员身份旁路 MVP：检测/轨迹/号码数据契约、多帧号码聚合，以及仅将已确认美国队号码关联到动作事件。
 
 ## 环境安装
 
@@ -153,9 +155,10 @@ README 必须随模块或目录变更同步更新。当前结构和职责如下�
 
 ```text
 Spike-Trace/
+├─ AGENTS.md                     # 会话收尾、状态同步和安全协作规则
+├─ .agents/skills/
+│  └─ push-project-status/       # Git 推送与 PROJECT_STATUS 收尾技能
 ├─ .gitattributes                # 固定标注 CSV 与确定性审计 CSV 换行，保证跨设备字节稳定
-├─ agent-lanes.md                # 持久 Agent Lane 注册表与互斥写入范围
-├─ .agent-lanes/                 # 各 Lane 的工作日志
 ├─ data/annotations/
 │  ├─ *_annotations.csv          # 保留的首轮人工复核清单
 │  ├─ *_second_review.json       # 二次复核请求规格
@@ -194,6 +197,7 @@ Spike-Trace/
 │  ├─ product/
 │  │  └─ mvp-workflow-design.md   # 导入、复核、评估、统计和导出流程
 │  ├─ PROJECT_PLAN.md            # 产品边界、技术决策与阶段路线
+│  ├─ PROJECT_STATUS.md          # 当前进度、独立会话任务与执行计划
 │  └─ superpowers/               # 已确认的阶段设计与逐步实现计划；含动作证据、遮挡和参与者契约
 ├─ examples/                     # 标注格式示例
 ├─ outputs/expansion-batch-01/
@@ -285,12 +289,11 @@ Spike-Trace/
    └─ ...                        # 冒烟数据和其他人工复核辅助工具
 ```
 
-### 持久 Agent Lane
+### 独立会话协作
 
-当前项目拆分为三个长期协作任务：`player-identity` 负责美国队球员检测、跟踪和号码归属；
-`product-frontend` 负责总体产品规划、导航以及标注/分析前端；`data-workspace` 负责数据存储、
-版本审计、CSV/JSON 导入导出和账户/工作区数据契约。每个任务只能修改注册表中的自身范围，
-工作进展记录在 `.agent-lanes/*/worklog.md`。三条 Lane 的第一阶段设计已经汇入主分支；身份层已进入运行时契约阶段，前端和数据平台尚未进入运行时代码实现。
+当前开发不再依赖持久 Agent Lane 注册表或工作日志目录，而是使用主控会话加独立专题会话协作。
+推荐的专题会话为：动作模型、球员身份、统计与数据、前端产品。每个会话使用自己的分支或工作树，
+通过版本化数据契约和产物路径交接；主控会话负责合并、回归验证、README 和项目状态同步。
 
 设计入口：
 
@@ -315,10 +318,10 @@ results JSON，核对权威累计清单哈希和派生清单的逐行前缀，�
 
 下一阶段严格按以下顺序推进：
 
-1. 完成未触及的整场比赛验证真值。
+1. 完成未触及的整场比赛验证真值（独立 `val`，后续再保留第三场完整比赛作为 `test`）。
 2. 运行高效的两阶段微调。
-3. 在选定回合实现身份跟踪和已确认的号码归属。
-4. 加入 SQLite，以及用户复核、统计和导出工作流。
+3. 在选定回合实现身份跟踪和人工号码确认（冲突时保持 `Unknown`），并通过 `src/spiketrace/identity/events.py` 与现有 `ActionEvent` 关联。
+4. 加入本地浏览器界面、SQLite，以及用户复核、统计和导出工作流。
 
 `data/annotations/*.csv` 固定使用 CRLF 换行；Python `csv` 写出的清单本身也采用这一格式。不要绕过 Git 属性手工转换这些文件的换行，否则用于基线和补标规格的 SHA-256 会变化。
 
