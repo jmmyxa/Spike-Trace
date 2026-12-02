@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
-
 
 COURT_SIDES = frozenset({"near", "far", "unknown"})
 TEAMS = frozenset({"usa", "opponent", "unknown", "out_of_scope"})

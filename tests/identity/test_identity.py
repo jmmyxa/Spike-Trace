@@ -67,20 +67,20 @@ class IdentityEventAdapterTests(unittest.TestCase):
         )
 
     def assignment(self, **overrides):
-        values = dict(
-            track_id="trk-1",
-            start_ms=1100,
-            end_ms=1900,
-            court_side="near",
-            team="usa",
-            identity_ref="usa:08",
-            number="08",
-            identity_status="confirmed",
-            number_status="confirmed",
-            assignment_confidence=0.8,
-            number_confidence=0.9,
-            visibility_state="back_only",
-        )
+        values = {
+            "track_id": "trk-1",
+            "start_ms": 1100,
+            "end_ms": 1900,
+            "court_side": "near",
+            "team": "usa",
+            "identity_ref": "usa:08",
+            "number": "08",
+            "identity_status": "confirmed",
+            "number_status": "confirmed",
+            "assignment_confidence": 0.8,
+            "number_confidence": 0.9,
+            "visibility_state": "back_only",
+        }
         values.update(overrides)
         return IdentityAssignment(**values)
 
