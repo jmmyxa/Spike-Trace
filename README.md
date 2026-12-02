@@ -2,11 +2,12 @@
 
 Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目标是识别我方球员的技术动作，将事件归属到球衣号码，并形成可保存、复核和导出的球员数据。
 
-当前 MVP 已跑通动作模型、人工复核和事件导出的工程闭环。Rangitoto 首轮的 40 段短片与 83 条人工记录已发布为证据感知的 v2 权威结果；原 `review.xlsx` 保持不可变，不需要再填写或运行 v1 提取。球员身份层已加入运行时数据契约和事件旁路适配器，但检测器、跟踪器、OCR、统计引擎、SQLite 和前端仍按阶段接入；独立评估仍须使用未参与训练的另一场完整比赛。当前详细状态、独立会话任务和执行顺序见 [项目状态](docs/PROJECT_STATUS.md)。
+## 当前状态（快照）
 
-本仓库的会话收尾规则见 [AGENTS.md](AGENTS.md)；通用的项目收尾、Git 推送与状态同步技能见 [.agents/skills/push-project-status/SKILL.md](.agents/skills/push-project-status/SKILL.md)。该技能不依赖 Spike-Trace 的目录、日志名或远端，可复制到其他 Git 或非 Git 项目使用。
-
-完整产品决策和后续路线见 [项目规划](docs/PROJECT_PLAN.md)。
+- **已完成**：动作模型 MVP（七类标签、R3D-18/Tiny3D 训练、整场滑窗推理与事件导出）、美国队对德国队 90 条训练清单、Rangitoto 首轮 40 段主动学习 v2 发布（214 行训练投影）、SoCal 独立验证工作流与门禁、球员身份旁路 MVP 契约。
+- **待完成 / 阻塞**：SoCal 独立验证人工真值锁定与首个独立 `val` 基线尚未完成；人体检测/跟踪/OCR 权重、正式统计引擎、SQLite 与本地前端界面尚未接入。
+- **下一步**：完成 SoCal 独立验证真值并跑通首个独立 `val` 基线，随后执行两阶段微调，再按阶段接入球员身份、统计引擎与本地工作台。
+- **协作与规划**：工作规则见 [AGENTS.md](AGENTS.md)，完整产品路线见 [项目规划](docs/PROJECT_PLAN.md)；历史变更直接以 Git log 为准。
 
 ## 已实现
 
@@ -155,9 +156,7 @@ README 必须随模块或目录变更同步更新。当前结构和职责如下�
 
 ```text
 Spike-Trace/
-├─ AGENTS.md                     # 会话收尾、状态同步和安全协作规则
-├─ .agents/skills/
-│  └─ push-project-status/       # Git 推送与 PROJECT_STATUS 收尾技能
+├─ AGENTS.md                     # 仓库协作规则与安全边界
 ├─ .gitattributes                # 固定标注 CSV 与确定性审计 CSV 换行，保证跨设备字节稳定
 ├─ data/annotations/
 │  ├─ *_annotations.csv          # 保留的首轮人工复核清单
@@ -196,9 +195,7 @@ Spike-Trace/
 │  │  └─ 2026-09-05-component-integration.md # 开源检测/跟踪/OCR 接入建议
 │  ├─ product/
 │  │  └─ mvp-workflow-design.md   # 导入、复核、评估、统计和导出流程
-│  ├─ PROJECT_PLAN.md            # 产品边界、技术决策与阶段路线
-│  ├─ PROJECT_STATUS.md          # 当前进度、独立会话任务与执行计划
-│  └─ superpowers/               # 已确认的阶段设计与逐步实现计划；含动作证据、遮挡和参与者契约
+│  └─ PROJECT_PLAN.md            # 产品边界、技术决策与阶段路线
 ├─ examples/                     # 标注格式示例
 ├─ outputs/expansion-batch-01/
 │  └─ *_expansion_batch_01.xlsx  # 可跨设备填写并提交的完整回合补标工作簿
@@ -289,11 +286,9 @@ Spike-Trace/
    └─ ...                        # 冒烟数据和其他人工复核辅助工具
 ```
 
-### 独立会话协作
+### 模块分工与协作
 
-当前开发不再依赖持久 Agent Lane 注册表或工作日志目录，而是使用主控会话加独立专题会话协作。
-推荐的专题会话为：动作模型、球员身份、统计与数据、前端产品。每个会话使用自己的分支或工作树，
-通过版本化数据契约和产物路径交接；主控会话负责合并、回归验证、README 和项目状态同步。
+开发按专题拆分为动作模型、球员身份、统计与数据、前端产品四条线，通过版本化数据契约和产物路径交接，由主分支统一合并、回归验证并同步 README。
 
 设计入口：
 
@@ -301,12 +296,6 @@ Spike-Trace/
 - [身份 MVP 与组件接入建议](docs/identity/2026-09-05-component-integration.md)
 - [MVP 产品工作流](docs/product/mvp-workflow-design.md)
 - [数据平台与工作区设计](docs/data-platform/README.md)
-- [Rangitoto 主动学习设计](docs/superpowers/specs/2026-08-16-rangitoto-active-learning-design.md)
-- [动作证据、遮挡与球员参与者设计](docs/superpowers/specs/2026-08-30-action-evidence-occlusion-design.md)
-- [Rangitoto 证据分层迁移实现计划](docs/superpowers/plans/2026-08-30-rangitoto-evidence-aware-review.md)
-- [Rangitoto 首轮 40 段主动学习实现计划](docs/superpowers/plans/2026-08-16-rangitoto-active-learning-round-01.md)
-- [R3D-18 高效分阶段微调实现计划](docs/superpowers/plans/2026-08-16-action-model-efficient-finetuning.md)
-- [第二轮完整概率与不确定性选样实现计划](docs/superpowers/plans/2026-08-16-active-learning-round-two-scoring.md)
 
 Rangitoto 首轮的证据分层迁移已经完成；权威输入、训练投影和六文件 bundle 均已发布。后续工作
 不再修改该工作簿或运行 v1 提取，而是在独立比赛验证真值就绪后进行两阶段微调。
@@ -609,7 +598,7 @@ python -m unittest discover -s tests -v
 495 个冲突组以及大量相邻滑窗会反复指向同一段比赛；候选置信度中位数为 `0.2929`，只有
 2 条达到 `0.5`。最终 JSON、CSV 和 XLSX 继续作为完整证据保留，但不要求填写全量工作簿。
 
-已确认采用[按短回合的主动学习设计](docs/superpowers/specs/2026-08-16-rangitoto-active-learning-design.md)：
+已确认采用按短回合的主动学习策略：
 每轮自动选择 40 个 5 至 30 秒短片（默认、优先长度为 15 秒），优先覆盖跨视角冲突、`receive` / `block` / `dig`
 少数候选、高置信度硬负、随机候选和双方均无候选的时间块。人工一次播放并穷举片段内全部
 我方动作，输入片段内相对秒数；系统再换算为原视频时间并生成累计训练清单。首轮不要求用户
