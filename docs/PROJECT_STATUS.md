@@ -1,6 +1,6 @@
 # Spike-Trace 当前进度与执行计划
 
-更新时间：2026-09-06
+更新时间：2026-12-03
 
 本文是项目当前状态的简明入口。它描述已完成内容、尚未完成的验证，以及后续独立会话的任务边界。
 
@@ -13,7 +13,7 @@
 - 美国队对德国队已有 90 条人工确认训练窗口，全部属于 `train`；训练集指标不能作为独立准确率。
 - Rangitoto 首轮主动学习和证据复核材料已完成，原始复核材料保持不可覆盖。
 - 球员身份 MVP 已加入：检测/轨迹/号码/身份分配数据契约、多帧号码聚合，以及仅把已确认美国队身份关联到动作事件。
-- SoCal 独立验证工作流已在 `codex/rangitoto-active-learning-round-01` 分支完成并推送，包含视频绑定和 prediction-blind 真值门禁。
+- SoCal 独立验证工作流、Rangitoto 首轮 40 段主动学习 v2 结果（214 行训练投影）与项目治理/推送技能已从 `codex/rangitoto-active-learning-round-01`（`de35434`）和 `codex/rangitoto-review`（`af5f25e`）合并入 `main`（`de9abb7`），并修复 `identity` 模块 6 处 Ruff 静态检查警告（`a055545`）。
 
 ### 尚未完成
 
@@ -96,3 +96,12 @@
 - 同步进度：本轮四个文件已提交为 `ff68d53` 并推送到 `origin/codex/rangitoto-review`；`git ls-remote` 已核验远端 ref 与本地 HEAD 一致。当前工作树未触碰其他用户文件。
 - 下一步：回到产品代码会话，优先完成 SoCal 独立验证基线；产品代码测试仍留待代码变更会话执行。
 - Git 状态：截至状态提交 `430aa3f`，分支 `codex/rangitoto-review` 已与 `origin/codex/rangitoto-review` 的远端 ref、跟踪状态和工作树核验一致；本次收尾记录随后的修订继续按同一流程同步。
+
+### 2026-12-03：双分支合入 main 与静态检查修复
+
+- 当前进度：在隔离工作树中将远端两个领先分支 `codex/rangitoto-active-learning-round-01`（`de35434`）和 `codex/rangitoto-review`（`af5f25e`）合并回 `main`（合并提交 `de9abb7`）；按已确认协作规则解决 3 处冲突（保留删除 `.agent-lanes/player-identity/worklog.md`，合并 `README.md`，保留已实现口径的 `docs/superpowers/plans/2026-09-01-socal-cup-independent-validation.md`）。另在 `a055545` 修复 `src/spiketrace/identity/__init__.py`、`src/spiketrace/identity/models.py` 和 `tests/identity/test_identity.py` 既有的 6 处 Ruff 静态检查警告。
+- 范围边界：按用户要求，本次仅合并两个远端分支至 `main`，主工作区（`E:\Spike-Trace`，当前停留在 `codex/rangitoto-review`）内未提交的本地 SoCal 36 项金标准、两页 Excel 工具与状态日志增量原样保留，未触碰。
+- 实际验证：`python -m unittest discover -s tests -v`（隔离工作树 `src`）运行 425 项，424 通过、1 项跳过（Windows symlink 权限，环境 `cv2=5.0.0`，超出项目声明的 `<5` 约束，后续应在符合约束环境复跑）；`ruff check src tests` 全部通过（0 错误）；`python -m compileall -q src tests` 通过；`git diff --check` 通过。Node/Excel 工具测试因当前主机 PATH 未检测到 `node` 且本地缺少 `node_modules/` 而跳过（本次合并未修改任何 `tools/*.mjs` 文件）。
+- 阻塞项：SoCal 独立验证人工真值锁定与首个独立 `val` 基线仍未完成；主工作区既有本地 SoCal/Excel 增量尚待后续会话整理合入 `main`。
+- 下一步：推送 `main` 至 `origin/main` 并核验远端 ref，清理已合并的副工作树与本地 `codex/rangitoto-active-learning-round-01` 分支；后续再决定何时将主工作区本地 SoCal/Excel 增量整合到 `main`。
+- Git 状态：当前分支 `main`，待提交本状态日志并推送到 `origin/main` 完成远端核验。
