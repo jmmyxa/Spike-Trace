@@ -30,6 +30,40 @@ class RallyDetectionSettings:
     merge_gap_seconds: float = 1.0
     buffer_before_seconds: float = 3.0
     buffer_after_seconds: float = 3.0
+    max_motion_threshold: float | None = None
+    roi: tuple[int, int, int, int] | None = None
+
+
+def fixed_camera_rally_settings(width: int, height: int) -> RallyDetectionSettings:
+    """Band-pass court-ROI settings tuned for fixed-camera volleyball matches.
+
+    Uses a lower court-motion threshold to detect active rallies while applying an
+    upper cap (``max_motion_threshold``) and central court ROI to reject lens
+    walk-bys, spectator movement along frame edges, and camera bumps.
+    """
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, int)
+        or not isinstance(height, int)
+        or width <= 0
+        or height <= 0
+    ):
+        raise ValidationError("video dimensions must be positive integers")
+    x1 = int(width * 0.06)
+    y1 = int(height * 0.18)
+    x2 = int(width * 0.94)
+    y2 = int(height * 0.85)
+    return RallyDetectionSettings(
+        sample_seconds=0.5,
+        motion_threshold=2.0,
+        max_motion_threshold=11.0,
+        dead_ball_seconds=2.5,
+        merge_gap_seconds=1.5,
+        buffer_before_seconds=2.0,
+        buffer_after_seconds=2.0,
+        roi=(x1, y1, max(x1 + 1, x2), max(y1 + 1, y2)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +91,21 @@ def detect_rally_candidates(video_path: str | Path, *, settings: RallyDetectionS
     values = (settings.sample_seconds, settings.motion_threshold, settings.dead_ball_seconds, settings.merge_gap_seconds, settings.buffer_before_seconds, settings.buffer_after_seconds)
     if any(isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0 for v in values):
         raise ValidationError("detection settings are invalid")
+    if settings.max_motion_threshold is not None and (
+        isinstance(settings.max_motion_threshold, bool)
+        or not math.isfinite(float(settings.max_motion_threshold))
+        or float(settings.max_motion_threshold) <= float(settings.motion_threshold)
+    ):
+        raise ValidationError("max_motion_threshold must exceed motion_threshold")
     metadata = inspect_video(video_path)
+    roi: tuple[int, int, int, int] | None = None
+    if settings.roi is not None:
+        if len(settings.roi) != 4 or any(isinstance(v, bool) or not isinstance(v, int) for v in settings.roi):
+            raise ValidationError("detection roi is invalid")
+        rx1, ry1, rx2, ry2 = settings.roi
+        if rx1 < 0 or ry1 < 0 or rx2 <= rx1 or ry2 <= ry1 or rx2 > metadata.width or ry2 > metadata.height:
+            raise ValidationError("detection roi is out of frame bounds")
+        roi = (rx1, ry1, rx2, ry2)
     source = str(Path(video_path).expanduser().resolve())
     capture = cv2.VideoCapture(source)
     pending_frame = None
@@ -98,13 +146,19 @@ def detect_rally_candidates(video_path: str | Path, *, settings: RallyDetectionS
             frame_index += 1
             if not ok or frame is None:
                 continue
-            gray = cv2.cvtColor(cv2.resize(frame, (64, 36)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+            region = frame[roi[1] : roi[3], roi[0] : roi[2]] if roi is not None else frame
+            gray = cv2.cvtColor(cv2.resize(region, (64, 36)), cv2.COLOR_BGR2GRAY).astype(np.float32)
             diff = float(np.mean(np.abs(gray - previous))) if previous is not None else 0.0
             samples.append((sample_time, diff))
             previous = gray
     finally:
         capture.release()
-    active = [t for t, d in samples if d >= settings.motion_threshold]
+    active = [
+        t
+        for t, d in samples
+        if d >= settings.motion_threshold
+        and (settings.max_motion_threshold is None or d <= settings.max_motion_threshold)
+    ]
     if not active:
         return ()
     runs: list[list[float]] = [[active[0], active[0] + settings.sample_seconds]]
@@ -243,6 +297,62 @@ def select_stratified_rally_subset(segments: Sequence[RallySegment], *, per_set:
         segment
         for segment in segments
         if segment.status == "rally" and (segment.set_index, segment.rally_id) in selected
+    )
+
+
+def build_stratified_match_blocks(
+    set_intervals: Sequence[Mapping[str, object]],
+    side_intervals: Sequence[Mapping[str, object]],
+    *,
+    metadata: VideoMetadata,
+    blocks_per_set: int = 2,
+    block_seconds: float = 60.0,
+) -> tuple[RallySegment, ...]:
+    """Create prediction-blind stratified continuous gameplay blocks across all sets."""
+    if isinstance(blocks_per_set, bool) or not isinstance(blocks_per_set, int) or blocks_per_set <= 0:
+        raise ValidationError("blocks_per_set must be a positive integer")
+    if isinstance(block_seconds, bool) or not math.isfinite(float(block_seconds)) or float(block_seconds) <= 0:
+        raise ValidationError("block_seconds must be a positive finite number")
+    duration = float(block_seconds)
+    raw_segments: list[RallySegment] = []
+    block_num = 0
+    for item in sorted(set_intervals, key=lambda entry: int(entry["set_index"])):
+        set_index = int(item["set_index"])
+        s_start = float(item["start_seconds"])
+        s_end = float(item["end_seconds"])
+        span = s_end - s_start
+        if span < duration * blocks_per_set:
+            raise ValidationError(f"set {set_index} is too short for {blocks_per_set} blocks of {duration}s")
+        for slot in range(blocks_per_set):
+            center = s_start + (slot + 0.5) * span / blocks_per_set
+            b_start = max(s_start, min(round(center - duration / 2.0), s_end - duration))
+            b_end = b_start + duration
+            block_num += 1
+            block_id = f"set-{set_index:02d}-block-{slot + 1:02d}"
+            raw_segments.append(
+                RallySegment(
+                    segment_id=f"{block_id}-{block_num}",
+                    source_segment_id=block_id,
+                    set_index=set_index,
+                    rally_id=block_id,
+                    start_seconds=float(b_start),
+                    end_seconds=float(b_end),
+                    status="rally",
+                    team_side=None,
+                    crop=None,
+                    buffer_before_seconds=0.0,
+                    buffer_after_seconds=0.0,
+                    boundary_source="manual",
+                    coverage_confirmed=False,
+                    all_c2_actions_checked=False,
+                    no_c2_action=None,
+                )
+            )
+    return apply_side_map(
+        tuple(raw_segments),
+        set_intervals=set_intervals,
+        side_intervals=side_intervals,
+        metadata=metadata,
     )
 
 

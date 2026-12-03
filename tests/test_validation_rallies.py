@@ -20,8 +20,10 @@ from spiketrace.validation_contract import (
 from spiketrace.validation_rallies import (
     RallyDetectionSettings,
     apply_side_map,
+    build_stratified_match_blocks,
     complete_coverage,
     detect_rally_candidates,
+    fixed_camera_rally_settings,
     load_rally_queue,
     split_candidate_intervals,
     validate_rally_queue,
@@ -340,6 +342,63 @@ class RallyQueueTests(unittest.TestCase):
             with self.assertRaises(ValidationError):
                 write_rally_proxies((), output, repo_root=root, binding=self.binding)
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "prior")
+
+    def test_bandpass_and_roi_reject_lens_walkby_and_edge_motion(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "bandpass.avi"
+            writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*"MJPG"), 2.0, (32, 24))
+            try:
+                for i in range(16):
+                    frame = np.zeros((24, 32, 3), dtype=np.uint8)
+                    if 2 <= i <= 5:
+                        # Moderate court motion in center ROI (diff ~ 5-15)
+                        val = 30 if i % 2 == 0 else 10
+                        frame[6:18, 6:26] = val
+                    elif 10 <= i <= 13:
+                        # Huge full-frame flash / lens walk-by (diff >> 50)
+                        frame[:, :] = 240 if i % 2 == 0 else 0
+                    writer.write(frame)
+            finally:
+                writer.release()
+
+            settings = RallyDetectionSettings(
+                sample_seconds=0.5,
+                motion_threshold=3.0,
+                max_motion_threshold=40.0,
+                dead_ball_seconds=1.0,
+                merge_gap_seconds=0.5,
+                buffer_before_seconds=0.25,
+                buffer_after_seconds=0.25,
+                roi=(4, 4, 28, 20),
+            )
+            candidates = detect_rally_candidates(source, settings=settings)
+            self.assertEqual(len(candidates), 1)
+            self.assertLess(candidates[0][1], 4.5)
+
+            fixed = fixed_camera_rally_settings(1920, 1080)
+            self.assertIsNotNone(fixed.max_motion_threshold)
+            self.assertIsNotNone(fixed.roi)
+            self.assertLess(fixed.motion_threshold, float(fixed.max_motion_threshold))
+
+    def test_build_stratified_match_blocks_creates_two_per_set(self):
+        metadata = VideoMetadata(Path("m.mp4"), 60.0, 300000, 1920, 1080, 5000.0)
+        set_intervals = [
+            {"set_index": 1, "start_seconds": 560.0, "end_seconds": 1809.0},
+            {"set_index": 2, "start_seconds": 1809.0, "end_seconds": 3729.0},
+            {"set_index": 3, "start_seconds": 3729.0, "end_seconds": 4910.0},
+        ]
+        side_intervals = [
+            {"segment_id": "s1", "set_index": 1, "start_seconds": 560.0, "end_seconds": 1809.0, "team_side": "near", "crop": [0, 435, 1920, 1080]},
+            {"segment_id": "s2", "set_index": 2, "start_seconds": 1809.0, "end_seconds": 3729.0, "team_side": "far", "crop": [0, 0, 1920, 645]},
+            {"segment_id": "s3", "set_index": 3, "start_seconds": 3729.0, "end_seconds": 4910.0, "team_side": "near", "crop": [0, 435, 1920, 1080]},
+        ]
+        blocks = build_stratified_match_blocks(
+            set_intervals, side_intervals, metadata=metadata, blocks_per_set=2, block_seconds=60.0
+        )
+        self.assertEqual(len(blocks), 6)
+        self.assertEqual([b.set_index for b in blocks], [1, 1, 2, 2, 3, 3])
+        self.assertEqual([b.team_side for b in blocks], ["near", "near", "far", "far", "near", "near"])
+        self.assertTrue(all(abs((b.end_seconds - b.start_seconds) - 60.0) < 1e-6 for b in blocks))
 
 
 if __name__ == "__main__":

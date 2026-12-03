@@ -552,8 +552,10 @@ _HTML_PAGE = """<!doctype html>
       <button id="prevBtn">← 上一回合 (A)</button>
       <button id="replayBtn">重播本回合 (R)</button>
       <button id="nextBtn">下一回合 (D) →</button>
+      <button id="back5Btn">-5s</button>
       <button id="back1Btn">-1s (J)</button>
       <button id="fwd1Btn">+1s (L)</button>
+      <button id="fwd5Btn">+5s</button>
       <label style="font-size:12px;color:var(--muted);">倍速
         <select id="rateSelect"><option value="0.5">0.5x</option><option value="0.75" selected>0.75x</option><option value="1">1.0x</option></select>
       </label>
@@ -796,8 +798,10 @@ async function setConclusion(conclusion, advance) {
 document.getElementById("prevBtn").onclick = () => { if (idx > 0) { idx--; render(true); } };
 document.getElementById("nextBtn").onclick = () => { if (idx < state.rallies.length - 1) { idx++; render(true); } };
 document.getElementById("replayBtn").onclick = () => seekToRally();
+document.getElementById("back5Btn").onclick = () => { player.currentTime = Math.max(0, player.currentTime - 5); };
 document.getElementById("back1Btn").onclick = () => { player.currentTime = Math.max(0, player.currentTime - 1); };
 document.getElementById("fwd1Btn").onclick = () => { player.currentTime = player.currentTime + 1; };
+document.getElementById("fwd5Btn").onclick = () => { player.currentTime = player.currentTime + 5; };
 rateSelect.onchange = () => { player.playbackRate = parseFloat(rateSelect.value) || 0.75; };
 rallySelect.onchange = () => { idx = parseInt(rallySelect.value, 10) || 0; render(true); };
 document.getElementById("setStartNowBtn").onclick = () => { rallyStartInput.value = (player.currentTime || 0).toFixed(2); };

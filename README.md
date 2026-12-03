@@ -179,8 +179,10 @@ Spike-Trace/
 │  ├─ socal_cup_c2_video.json     # SoCal 源视频的固定路径、SHA-256 和元数据声明
 │  ├─ socal_cup_c2_side_map.json  # 已确认的 SoCal 三局起止与 C2 换边映射（near/far/near）
 │  ├─ socal_cup_c2_rally_queue.json # 整场 136 个比赛内运动候选队列
-│  ├─ socal_cup_c2_gold_subset_queue.json # 每局分层抽取 12 个、共 36 个一次性金标准队列
-│  ├─ socal_cup_c2_truth-draft.json # 36 项 prediction-blind 真值草稿
+│  ├─ socal_cup_c2_gold_subset_queue.json # 早期运动候选分层 36 项队列
+│  ├─ socal_cup_c2_truth-draft.json # 早期 36 项草稿
+│  ├─ socal_cup_c2_gold_blocks_queue.json # 三局分层 6×1 分钟连续比赛金标准队列
+│  ├─ socal_cup_c2_gold_blocks_truth-draft.json # 6 分钟连续比赛金标准真值草稿
 │  └─ README.md                   # 独立验证九命令工作流与人工交接说明
 ├─ data/active-learning/
 │  └─ rangitoto/
