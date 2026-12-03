@@ -63,6 +63,17 @@ class ValidationEvaluationTests(unittest.TestCase):
         self.assertEqual(series.targets, ("background", "background"))
         self.assertEqual(series.predictions, ("attack", "background"))
 
+    def test_windows_fill_background_inside_normal_rally(self):
+        coverage = (
+            RallySegment("r1", None, 1, "r1", 0.0, 3.0, "rally", "near", None, 0, 0, "manual", True, True, False),
+        )
+        series = expand_one_second_windows(
+            truth(actions=(truth_action("attack", "attack", 1.4),), coverage=coverage),
+            inference(),
+        )
+        self.assertEqual(series.starts, (0.0, 1.0, 2.0))
+        self.assertEqual(series.targets, ("background", "attack", "background"))
+
     def test_equal_error_prefers_confidence_then_prediction_id(self):
         result = match_events((prediction("z", "attack", 9.0, 0.5), prediction("a", "attack", 11.0, 0.9)), (truth_action("t", "attack", 10.0),), tolerance_seconds=1.0)
         self.assertEqual(result.matches[0].prediction_id, "a")

@@ -202,6 +202,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not automatically open the browser tab on startup.",
     )
 
+    truth_web_parser = subparsers.add_parser(
+        "review-truth-web",
+        help="Launch a prediction-blind local web UI to label gold-standard rally truth drafts.",
+    )
+    truth_web_parser.add_argument("draft_json", type=Path)
+    truth_web_parser.add_argument("--queue", type=Path)
+    truth_web_parser.add_argument("--video", type=Path)
+    truth_web_parser.add_argument("--host", default="127.0.0.1")
+    truth_web_parser.add_argument("--port", type=int, default=8766)
+    truth_web_parser.add_argument(
+        "--team-hint",
+        default="C2：黑/深灰迷彩队服 · 自由人橙白 99 号",
+        help="Banner reminder identifying the target team's jersey.",
+    )
+    truth_web_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser tab on startup.",
+    )
+
     dual_crop_parser = subparsers.add_parser(
         "build-dual-crop-review",
         help="Build deterministic far/near review artifacts from inference JSON v2.",
@@ -453,6 +473,19 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
             port=args.port,
             pad_seconds=args.pad_seconds,
             only_needs_review=not args.all_events,
+            open_browser=not args.no_browser,
+        )
+
+    if args.command == "review-truth-web":
+        from .rally_truth_reviewer import run_rally_truth_server
+
+        return run_rally_truth_server(
+            args.draft_json,
+            queue_json_path=args.queue,
+            video_path=args.video,
+            host=args.host,
+            port=args.port,
+            team_hint=args.team_hint,
             open_browser=not args.no_browser,
         )
 

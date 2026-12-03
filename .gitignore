@@ -21,6 +21,10 @@ data/annotations/rangitoto_round_01/*
 !data/active-learning/
 !data/active-learning/**/
 !data/active-learning/**/*.json
+!data/validation/
+!data/validation/*.json
+!data/validation/*.csv
+!data/validation/README.md
 runs/
 outputs/*
 outputs/.rangitoto-review-build/

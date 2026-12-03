@@ -164,10 +164,8 @@ def expand_one_second_windows(truth: ValidationTruth, inference: ValidationInfer
             if candidates:
                 target = min(candidates, key=lambda action: (abs(_center(action) - center), action.action_ref))
                 target_label = target.projected_label
-            elif segment.no_c2_action is True:
-                target_label = "background"
             else:
-                continue
+                target_label = "background"
             overlapping = [pred for pred in inference.predictions if pred.segment_id == segment.segment_id and pred.start_seconds < index + 1 and pred.end_seconds > index]
             chosen = min(overlapping, key=lambda pred: (-float(pred.confidence), pred.prediction_id)) if overlapping else None
             starts.append(float(index)); targets.append(_project(target_label)); outputs.append(_project(chosen.action) if chosen else "background"); segments.append(segment.segment_id)

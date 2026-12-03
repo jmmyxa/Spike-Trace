@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import shutil
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
@@ -57,24 +58,50 @@ def detect_rally_candidates(video_path: str | Path, *, settings: RallyDetectionS
     if any(isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0 for v in values):
         raise ValidationError("detection settings are invalid")
     metadata = inspect_video(video_path)
-    capture = cv2.VideoCapture(str(Path(video_path).expanduser().resolve()))
+    source = str(Path(video_path).expanduser().resolve())
+    capture = cv2.VideoCapture(source)
+    pending_frame = None
+    if sys.platform == "win32" and hasattr(cv2, "CAP_MSMF"):
+        preferred = cv2.VideoCapture(source, cv2.CAP_MSMF)
+        if preferred.isOpened() and preferred.grab():
+            ok, frame = preferred.retrieve()
+            if ok and frame is not None:
+                capture.release()
+                capture = preferred
+                pending_frame = frame
+            else:
+                preferred.release()
+        else:
+            preferred.release()
     if not capture.isOpened():
+        capture.release()
         raise VideoError(f"OpenCV could not open video: {video_path}")
     try:
         samples: list[tuple[float, float]] = []
         previous = None
-        t = 0.0
-        while t < metadata.duration_seconds:
-            capture.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
-            ok, frame = capture.read()
+        fps = float(metadata.fps)
+        frame_index = 0
+        next_sample_frame = 0
+        while frame_index < metadata.frame_count:
+            if pending_frame is not None:
+                ok, frame = True, pending_frame
+                pending_frame = None
+            else:
+                if not capture.grab():
+                    break
+                if frame_index < next_sample_frame:
+                    frame_index += 1
+                    continue
+                ok, frame = capture.retrieve()
+            sample_time = frame_index / fps
+            next_sample_frame += max(1, round(settings.sample_seconds * fps))
+            frame_index += 1
             if not ok or frame is None:
-                t += settings.sample_seconds
                 continue
             gray = cv2.cvtColor(cv2.resize(frame, (64, 36)), cv2.COLOR_BGR2GRAY).astype(np.float32)
             diff = float(np.mean(np.abs(gray - previous))) if previous is not None else 0.0
-            samples.append((t, diff))
+            samples.append((sample_time, diff))
             previous = gray
-            t += settings.sample_seconds
     finally:
         capture.release()
     active = [t for t, d in samples if d >= settings.motion_threshold]
@@ -92,15 +119,24 @@ def detect_rally_candidates(video_path: str | Path, *, settings: RallyDetectionS
             finalized[-1] = (finalized[-1][0], end)
         else:
             finalized.append((start, end))
-    return tuple((max(0.0, start - settings.buffer_before_seconds), min(metadata.duration_seconds, end + settings.buffer_after_seconds)) for start, end in finalized)
+    expanded: list[tuple[float, float]] = []
+    for index, (start, end) in enumerate(finalized):
+        buffered_start = max(0.0, start - settings.buffer_before_seconds)
+        buffered_end = min(metadata.duration_seconds, end + settings.buffer_after_seconds)
+        if expanded and buffered_start < expanded[-1][1]:
+            boundary = (finalized[index - 1][1] + start) / 2.0
+            expanded[-1] = (expanded[-1][0], boundary)
+            buffered_start = boundary
+        expanded.append((buffered_start, buffered_end))
+    return tuple(expanded)
 
 
 def _segment(segment_id: str, start: float, end: float, status: str, rally_id: str = "") -> RallySegment:
     return RallySegment(segment_id, None, None, rally_id, start, end, status, None, None, 0.0, 0.0, "motion", False, False, None)
 
 
-def complete_coverage(candidates: Sequence[tuple[float, float]], *, duration_seconds: float, binding: ValidationVideoBinding) -> tuple[RallySegment, ...]:
-    if not math.isfinite(float(duration_seconds)) or duration_seconds <= 0:
+def complete_coverage(candidates: Sequence[tuple[float, float]], *, duration_seconds: float, binding: ValidationVideoBinding, start_seconds: float = 0.0) -> tuple[RallySegment, ...]:
+    if not math.isfinite(float(start_seconds)) or not math.isfinite(float(duration_seconds)) or start_seconds < 0 or duration_seconds <= start_seconds:
         raise ValidationError("duration_seconds is invalid")
     normalized = []
     try:
@@ -118,10 +154,10 @@ def complete_coverage(candidates: Sequence[tuple[float, float]], *, duration_sec
             raise ValidationError("candidate interval is invalid")
         normalized.append((start, end))
     normalized.sort()
-    previous = 0.0
+    previous = float(start_seconds)
     output: list[RallySegment] = []
     for rally_num, (start, end) in enumerate(normalized, start=1):
-        if start < 0 or end <= start or end > duration_seconds:
+        if start < start_seconds or end <= start or end > duration_seconds:
             raise ValidationError("candidate interval is out of bounds")
         if start < previous:
             raise ValidationError("candidate intervals overlap")
@@ -132,6 +168,82 @@ def complete_coverage(candidates: Sequence[tuple[float, float]], *, duration_sec
     if previous < duration_seconds:
         output.append(_segment(f"non-rally-{len(output)+1:06d}", previous, duration_seconds, "non_rally"))
     return tuple(output)
+
+
+def clip_candidate_intervals(candidates: Sequence[tuple[float, float]], *, start_seconds: float, end_seconds: float) -> tuple[tuple[float, float], ...]:
+    try:
+        window_start = float(start_seconds)
+        window_end = float(end_seconds)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("candidate window is invalid") from exc
+    if not math.isfinite(window_start) or not math.isfinite(window_end) or window_start < 0 or window_end <= window_start:
+        raise ValidationError("candidate window is invalid")
+    result: list[tuple[float, float]] = []
+    for candidate in candidates:
+        try:
+            start, end = candidate
+            start, end = float(start), float(end)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("candidate interval is invalid") from exc
+        if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            raise ValidationError("candidate interval is invalid")
+        clipped_start = max(start, window_start)
+        clipped_end = min(end, window_end)
+        if clipped_end > clipped_start:
+            result.append((clipped_start, clipped_end))
+    return tuple(result)
+
+
+def split_candidate_intervals(candidates: Sequence[tuple[float, float]], *, boundaries: Sequence[float]) -> tuple[tuple[float, float], ...]:
+    cuts = []
+    for value in boundaries:
+        try:
+            boundary = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("candidate boundary is invalid") from exc
+        if not math.isfinite(boundary):
+            raise ValidationError("candidate boundary is invalid")
+        cuts.append(boundary)
+    result: list[tuple[float, float]] = []
+    for candidate in candidates:
+        try:
+            start, end = candidate
+            start, end = float(start), float(end)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("candidate interval is invalid") from exc
+        if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            raise ValidationError("candidate interval is invalid")
+        points = [start, *(cut for cut in sorted(set(cuts)) if start < cut < end), end]
+        result.extend((left, right) for left, right in pairwise(points) if right > left)
+    return tuple(result)
+
+
+def select_stratified_rally_subset(segments: Sequence[RallySegment], *, per_set: int = 12) -> tuple[RallySegment, ...]:
+    if isinstance(per_set, bool) or not isinstance(per_set, int) or per_set <= 0:
+        raise ValidationError("per_set must be a positive integer")
+    groups: dict[int, dict[str, list[RallySegment]]] = {}
+    for segment in segments:
+        if segment.status != "rally":
+            continue
+        if not isinstance(segment.set_index, int) or not segment.rally_id:
+            raise ValidationError("rally segment must have a set index and rally id")
+        groups.setdefault(segment.set_index, {}).setdefault(segment.rally_id, []).append(segment)
+    selected: set[tuple[int, str]] = set()
+    for set_index, rally_groups in sorted(groups.items()):
+        ordered = sorted(
+            rally_groups.items(),
+            key=lambda item: (min(part.start_seconds for part in item[1]), item[0]),
+        )
+        if len(ordered) < per_set:
+            raise ValidationError(f"set {set_index} has fewer than {per_set} rallies")
+        for slot in range(per_set):
+            position = math.floor((slot + 0.5) * len(ordered) / per_set)
+            selected.add((set_index, ordered[position][0]))
+    return tuple(
+        segment
+        for segment in segments
+        if segment.status == "rally" and (segment.set_index, segment.rally_id) in selected
+    )
 
 
 def apply_side_map(segments: Sequence[RallySegment], *, set_intervals: Sequence[Mapping[str, object]], side_intervals: Sequence[Mapping[str, object]], metadata: VideoMetadata) -> tuple[RallySegment, ...]:

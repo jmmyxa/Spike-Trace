@@ -177,6 +177,10 @@ Spike-Trace/
 │  └─ *_match.json               # 比赛信息、当前清单、复核状态与半场区间
 ├─ data/validation/
 │  ├─ socal_cup_c2_video.json     # SoCal 源视频的固定路径、SHA-256 和元数据声明
+│  ├─ socal_cup_c2_side_map.json  # 已确认的 SoCal 三局起止与 C2 换边映射（near/far/near）
+│  ├─ socal_cup_c2_rally_queue.json # 整场 136 个比赛内运动候选队列
+│  ├─ socal_cup_c2_gold_subset_queue.json # 每局分层抽取 12 个、共 36 个一次性金标准队列
+│  ├─ socal_cup_c2_truth-draft.json # 36 项 prediction-blind 真值草稿
 │  └─ README.md                   # 独立验证九命令工作流与人工交接说明
 ├─ data/active-learning/
 │  └─ rangitoto/
@@ -222,6 +226,7 @@ Spike-Trace/
 │  ├─ _active_learning_selector.py # 五桶候选生成与确定性编排
 │  ├─ cli.py                     # spiketrace 命令入口
 │  ├─ clip_reviewer.py           # 零依赖本地网页切片复核器（HTTP Range + 1-7 快捷键）
+│  ├─ rally_truth_reviewer.py    # prediction-blind 36 回合真值网页标注器（实时写入 truth-draft.json）
 │  ├─ constants.py               # 稳定动作标签（7 类语义 + 6 类纯视觉）与格式版本
 │  ├─ domain.py                  # 标注、窗口、事件等数据对象
 │  ├─ dual_crop_review.py         # 确定性双裁剪合并、自包含验证与 JSON/CSV 输出
@@ -258,6 +263,7 @@ Spike-Trace/
 │  ├─ test_active_learning_review_projection.py # 训练投影、保护区间与硬负样本边界测试
 │  ├─ test_active_learning_review_outputs.py # v2 六文件发布、跨文件校验与无覆盖测试
 │  ├─ test_clip_reviewer.py      # 本地网页切片复核器 Range 流播、API 与断点续标测试
+│  ├─ test_rally_truth_reviewer.py # prediction-blind 36 回合真值网页标注与真值门禁测试
 │  ├─ test_dual_crop_review.py   # 双裁剪合并、篡改拒绝、规模与 CLI 测试
 │  ├─ test_outputs.py            # inference JSON v2 窗口成员索引输出测试
 │  ├─ test_validation_contract.py # 验证源冻结、哈希和比赛隔离
@@ -531,6 +537,11 @@ spiketrace evaluate-events outputs\match_020\events.json data\annotations_val.cs
 
 # 4. 启动极简本地网页切片复核器（自动循环播放事件前后 1.5s，数字键 1-7 一键确认落盘）
 spiketrace review-web outputs\match_020\events.json --video data\videos\match_020.mp4
+
+# 5. 启动 prediction-blind 36 回合真值网页标注器（用于建立独立 val 金标准，无模型预测）
+spiketrace review-truth-web data\validation\socal_cup_c2_truth-draft.json `
+  --queue data\validation\socal_cup_c2_gold_subset_queue.json `
+  --video "data\SoCal Cup Final_ MVVC 17 Red vs C2 Attack 17-1, 06_15_2025 [9ESOXojmAGI].mp4"
 ```
 
 ## 冒烟测试

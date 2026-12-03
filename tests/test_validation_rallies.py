@@ -1,3 +1,4 @@
+import inspect
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from spiketrace import validation_rallies
 from spiketrace.domain import VideoMetadata
 from spiketrace.errors import ValidationError, VideoError
 from spiketrace.validation_contract import (
@@ -21,6 +23,7 @@ from spiketrace.validation_rallies import (
     complete_coverage,
     detect_rally_candidates,
     load_rally_queue,
+    split_candidate_intervals,
     validate_rally_queue,
     write_rally_proxies,
     write_rally_queue,
@@ -52,6 +55,33 @@ class RallyQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "overlap"):
             validate_rally_queue((*segments[:2], replace(segments[2], start_seconds=4.5)), binding=self.binding)
 
+    def test_complete_coverage_can_start_at_match_start(self):
+        self.assertIn("start_seconds", inspect.signature(complete_coverage).parameters)
+        segments = complete_coverage(
+            ((5.0, 8.0),),
+            start_seconds=4.0,
+            duration_seconds=12.0,
+            binding=self.binding,
+        )
+        self.assertEqual(
+            [(segment.start_seconds, segment.end_seconds) for segment in segments],
+            [(4.0, 5.0), (5.0, 8.0), (8.0, 12.0)],
+        )
+
+    def test_split_candidate_intervals_at_set_boundaries(self):
+        self.assertEqual(
+            split_candidate_intervals(((2.0, 10.0),), boundaries=(6.0,)),
+            ((2.0, 6.0), (6.0, 10.0)),
+        )
+
+    def test_clip_candidate_intervals_excludes_pregame(self):
+        clip = getattr(validation_rallies, "clip_candidate_intervals", None)
+        self.assertIsNotNone(clip)
+        self.assertEqual(
+            clip(((2.0, 5.0), (8.0, 10.0)), start_seconds=4.0, end_seconds=9.0),
+            ((4.0, 5.0), (8.0, 9.0)),
+        )
+
     def test_side_switch_splits_candidate(self):
         segments = complete_coverage(((2.0, 10.0),), duration_seconds=12.0, binding=self.binding)
         mapped = apply_side_map(segments, set_intervals=[{"set_index": 5, "start_seconds": 1.0, "end_seconds": 12.0}], side_intervals=[{"segment_id": "pre", "set_index": 5, "start_seconds": 1.0, "end_seconds": 6.0, "team_side": "near", "crop": [0, 500, 1920, 1080]}, {"segment_id": "post", "set_index": 5, "start_seconds": 6.0, "end_seconds": 12.0, "team_side": "far", "crop": [0, 0, 1920, 580]}], metadata=self.metadata)
@@ -59,6 +89,33 @@ class RallyQueueTests(unittest.TestCase):
         self.assertEqual([(s.start_seconds, s.end_seconds) for s in rallies], [(2.0, 6.0), (6.0, 10.0)])
         self.assertEqual(rallies[0].team_side, "near")
         self.assertEqual(rallies[1].source_segment_id, rallies[0].source_segment_id)
+
+    def test_stratified_subset_selects_twelve_per_set_deterministically_and_keeps_split_rallies(self):
+        select_subset = getattr(validation_rallies, "select_stratified_rally_subset", None)
+        self.assertIsNotNone(select_subset)
+        segments = []
+        for set_index in (1, 2, 3):
+            for rally_index in range(13):
+                rally_id = f"s{set_index}-r{rally_index:02d}"
+                start = float(set_index * 100 + rally_index * 2)
+                segments.append(
+                    validation_rallies.RallySegment(
+                        f"{rally_id}-a", None, set_index, rally_id, start, start + 1.0,
+                        "rally", "near", None, 0, 0, "manual", False, False, None,
+                    )
+                )
+                if rally_id == "s2-r00":
+                    segments.append(replace(segments[-1], segment_id=f"{rally_id}-b", start_seconds=start + 1.0, end_seconds=start + 1.5))
+
+        first = select_subset(tuple(segments), per_set=12)
+        second = select_subset(tuple(segments), per_set=12)
+
+        self.assertEqual(first, second)
+        selected_ids = {segment.rally_id for segment in first}
+        self.assertEqual({set_index: len({segment.rally_id for segment in first if segment.set_index == set_index}) for set_index in (1, 2, 3)}, {1: 12, 2: 12, 3: 12})
+        self.assertIn("s1-r00", selected_ids)
+        self.assertIn("s1-r12", selected_ids)
+        self.assertEqual([segment.segment_id for segment in first if segment.rally_id == "s2-r00"], ["s2-r00-a", "s2-r00-b"])
 
     def test_require_complete_rejects_internal_gap(self):
         segments = complete_coverage(((2.0, 3.0),), duration_seconds=12.0, binding=self.binding)
