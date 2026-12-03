@@ -118,6 +118,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Train without validation records; use training metrics for checkpoint selection.",
     )
+    train_parser.add_argument(
+        "--visual-labels",
+        action="store_true",
+        help="Train with 6 visual action classes by projecting receive/dig into underhand_pass.",
+    )
 
     infer_parser = subparsers.add_parser(
         "infer", help="Run sliding-window inference on a complete video."
@@ -137,6 +142,64 @@ def build_parser() -> argparse.ArgumentParser:
     )
     infer_parser.add_argument(
         "--device", choices=("auto", "cpu", "cuda", "mps"), default="auto"
+    )
+    infer_parser.add_argument(
+        "--state-machine",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Apply volleyball rally state machine (underhand_pass -> receive/dig and auto_accepted/needs_review triage).",
+    )
+    infer_parser.add_argument(
+        "--auto-accept-confidence",
+        type=float,
+        default=0.80,
+        help="Minimum confidence required for automatic acceptance when no rally grammar conflict occurs.",
+    )
+    infer_parser.add_argument(
+        "--rally-gap-seconds",
+        type=_positive_float,
+        default=5.0,
+        help="Dead-ball gap in seconds that starts a new rally in the state machine.",
+    )
+    infer_parser.add_argument(
+        "--review-queue-output",
+        type=Path,
+        help="Optional JSON path for exporting needs_review events for fast review.",
+    )
+
+    eval_events_parser = subparsers.add_parser(
+        "evaluate-events",
+        help="Evaluate merged ActionEvents (events.json) against a ground-truth manifest via tIoU and count errors.",
+    )
+    eval_events_parser.add_argument("events_json", type=Path)
+    eval_events_parser.add_argument("manifest", type=Path)
+    eval_events_parser.add_argument(
+        "--tiou-threshold", type=_positive_float, default=0.5
+    )
+    eval_events_parser.add_argument("--split", choices=("train", "val", "test"))
+    eval_events_parser.add_argument("--video-root", type=Path)
+    eval_events_parser.add_argument("--allow-missing-videos", action="store_true")
+    eval_events_parser.add_argument("--output", type=Path)
+
+    review_web_parser = subparsers.add_parser(
+        "review-web",
+        help="Launch a minimal local web clip reviewer with keyboard 1-7 confirmation.",
+    )
+    review_web_parser.add_argument("events_json", type=Path)
+    review_web_parser.add_argument("--video", type=Path)
+    review_web_parser.add_argument("--output", type=Path)
+    review_web_parser.add_argument("--host", default="127.0.0.1")
+    review_web_parser.add_argument("--port", type=int, default=8765)
+    review_web_parser.add_argument("--pad-seconds", type=float, default=1.5)
+    review_web_parser.add_argument(
+        "--all-events",
+        action="store_true",
+        help="Show all events by default instead of filtering to needs_review.",
+    )
+    review_web_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser tab on startup.",
     )
 
     dual_crop_parser = subparsers.add_parser(
@@ -343,6 +406,7 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
             seed=args.seed,
             num_workers=args.num_workers,
             allow_train_only=args.allow_train_only,
+            visual_labels=args.visual_labels,
         )
 
     if args.command == "infer":
@@ -359,6 +423,37 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
             batch_size=args.batch_size,
             device=args.device,
             crop=args.crop,
+            apply_state_machine=args.state_machine,
+            auto_accept_confidence=args.auto_accept_confidence,
+            rally_gap_seconds=args.rally_gap_seconds,
+            review_queue_output=args.review_queue_output,
+        )
+
+    if args.command == "evaluate-events":
+        from .metrics import evaluate_events_against_manifest
+
+        return evaluate_events_against_manifest(
+            args.events_json,
+            args.manifest,
+            tiou_threshold=args.tiou_threshold,
+            video_root=args.video_root,
+            require_files=not args.allow_missing_videos,
+            split=args.split,
+            output_json=args.output,
+        )
+
+    if args.command == "review-web":
+        from .clip_reviewer import run_review_server
+
+        return run_review_server(
+            args.events_json,
+            video_path=args.video,
+            output_json=args.output,
+            host=args.host,
+            port=args.port,
+            pad_seconds=args.pad_seconds,
+            only_needs_review=not args.all_events,
+            open_browser=not args.no_browser,
         )
 
     if args.command == "build-dual-crop-review":

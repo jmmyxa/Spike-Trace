@@ -5,6 +5,7 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
+from .constants import UNDERHAND_PASS_LABEL, UNDERHAND_PASS_SEMANTIC_LABELS
 from .domain import ActionEvent, ActionWindow, VideoMetadata
 from .events import seconds_to_milliseconds
 
@@ -32,6 +33,8 @@ def write_inference_outputs(
     windows: Iterable[ActionWindow],
     settings: dict[str, object],
     event_window_indices: dict[str, list[int]],
+    event_triage: dict[str, dict[str, object]] | None = None,
+    triage_summary: dict[str, object] | None = None,
 ) -> tuple[Path, Path]:
     destination = Path(output_dir).expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)
@@ -42,20 +45,30 @@ def write_inference_outputs(
         window_items,
         settings=settings,
         event_window_indices=event_window_indices,
+        event_triage=event_triage,
     )
 
     json_path = destination / "events.json"
     csv_path = destination / "events.csv"
-    payload = {
+    serialized_events = []
+    for event in event_items:
+        item = event.to_dict() | {
+            "source_window_indices": event_window_indices[event.event_id]
+        }
+        if event_triage is not None and event.event_id in event_triage:
+            triage = event_triage[event.event_id]
+            item["rally_index"] = triage["rally_index"]
+            item["possession_touch_index"] = triage["possession_touch_index"]
+            item["raw_action"] = triage["raw_action"]
+            item["review_reasons"] = list(triage["review_reasons"])
+        serialized_events.append(item)
+
+    payload: dict[str, object] = {
         "format_version": 2,
         "video": metadata.to_dict(),
         "model_version": model_version,
         "settings": settings,
-        "events": [
-            event.to_dict()
-            | {"source_window_indices": event_window_indices[event.event_id]}
-            for event in event_items
-        ],
+        "events": serialized_events,
         "windows": [
             {
                 "window_index": window_index,
@@ -67,6 +80,8 @@ def write_inference_outputs(
             for window_index, window in enumerate(window_items)
         ],
     }
+    if triage_summary is not None:
+        payload["triage_summary"] = dict(triage_summary)
     json_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -80,12 +95,30 @@ def write_inference_outputs(
     return json_path, csv_path
 
 
+def _window_action_matches_event(
+    window_action: str,
+    event_action: str,
+    *,
+    allow_underhand_reclassification: bool = False,
+) -> bool:
+    if window_action == event_action:
+        return True
+    if window_action == UNDERHAND_PASS_LABEL and event_action in {"receive", "dig"}:
+        return True
+    return bool(
+        allow_underhand_reclassification
+        and window_action in UNDERHAND_PASS_SEMANTIC_LABELS
+        and event_action in UNDERHAND_PASS_SEMANTIC_LABELS
+    )
+
+
 def _validate_event_window_indices(
     events: list[ActionEvent],
     windows: list[ActionWindow],
     *,
     settings: dict[str, object],
     event_window_indices: dict[str, list[int]],
+    event_triage: dict[str, dict[str, object]] | None = None,
 ) -> None:
     confidence_threshold = settings.get("confidence_threshold")
     if (
@@ -116,7 +149,17 @@ def _validate_event_window_indices(
             if index in assigned_indices:
                 raise ValueError("A window may belong to only one event.")
             window = windows[index]
-            if window.action != event.action:
+            triage_info = (
+                event_triage.get(event.event_id) if event_triage is not None else None
+            )
+            allow_reclassified = bool(
+                triage_info is not None and triage_info.get("reclassified")
+            )
+            if not _window_action_matches_event(
+                window.action,
+                event.action,
+                allow_underhand_reclassification=allow_reclassified,
+            ):
                 raise ValueError("Provenance window action must match the event action.")
             if window.confidence < confidence_threshold:
                 raise ValueError(

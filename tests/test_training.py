@@ -161,13 +161,63 @@ class TrainingConfigTests(unittest.TestCase):
         )
         self.assertEqual(config["sampling_contract"], SAMPLING_CONTRACT)
 
+    def test_visual_labels_mode_projects_receive_and_dig_to_underhand_pass(self):
+        from spiketrace.constants import VISUAL_ACTION_LABELS
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "train.avi").touch()
+            manifest = root / "annotations.csv"
+            manifest.write_text(
+                "video_path,start_seconds,end_seconds,label,split\n"
+                "train.avi,0,1,receive,train\n"
+                "train.avi,2,3,dig,train\n",
+                encoding="utf-8",
+            )
+            output = root / "output"
+
+            with (
+                mock.patch("spiketrace.training._validate_annotation_bounds"),
+                mock.patch(
+                    "spiketrace.training._run_epoch",
+                    return_value=(0.1, [2, 2], [2, 2]),
+                ),
+                mock.patch("builtins.print"),
+            ):
+                train_action_model(
+                    manifest,
+                    output,
+                    allow_train_only=True,
+                    visual_labels=True,
+                    model_name="tiny3d",
+                    epochs=1,
+                    batch_size=2,
+                    num_frames=2,
+                    image_size=8,
+                    device="cpu",
+                )
+
+            config = json.loads((output / "training_config.json").read_text())
+            _, checkpoint = load_checkpoint(output / "best.pt", device="cpu")
+
+        self.assertEqual(config["label_mode"], "visual")
+        self.assertTrue(config["visual_labels"])
+        self.assertEqual(config["labels"], list(VISUAL_ACTION_LABELS))
+        self.assertEqual(checkpoint["labels"], list(VISUAL_ACTION_LABELS))
+
 
 class TrainingCommandTests(unittest.TestCase):
     def test_train_command_parses_and_dispatches_train_only_opt_in(self):
         from spiketrace.cli import build_parser, run_command
 
         args = build_parser().parse_args(
-            ["train", "annotations.csv", "runs/train-only", "--allow-train-only"]
+            [
+                "train",
+                "annotations.csv",
+                "runs/train-only",
+                "--allow-train-only",
+                "--visual-labels",
+            ]
         )
         expected = {"status": "ok"}
 
@@ -177,8 +227,10 @@ class TrainingCommandTests(unittest.TestCase):
             result = run_command(args)
 
         self.assertTrue(args.allow_train_only)
+        self.assertTrue(args.visual_labels)
         self.assertEqual(result, expected)
         self.assertTrue(train.call_args.kwargs["allow_train_only"])
+        self.assertTrue(train.call_args.kwargs["visual_labels"])
 
 
 if __name__ == "__main__":

@@ -104,6 +104,48 @@ class InferenceTests(unittest.TestCase):
             )
             self.assertEqual(payload["settings"]["video"], payload["video"])
 
+    def test_visual_checkpoint_auto_applies_state_machine_and_exports_review_queue(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            video_path = temporary_path / "fixture.avi"
+            checkpoint_path = temporary_path / "checkpoint.pt"
+            output_dir = temporary_path / "outputs"
+            queue_path = temporary_path / "review_queue.json"
+            _write_test_video(video_path)
+            checkpoint_path.write_bytes(b"visual checkpoint fixture")
+            checkpoint = {
+                "num_frames": 2,
+                "image_size": 4,
+                "window_seconds": 0.4,
+                "labels": ["background", "underhand_pass"],
+                "model_version": "visual-v1",
+                "sampling_contract": SAMPLING_CONTRACT,
+            }
+            with patch(
+                "spiketrace.inference.load_checkpoint",
+                return_value=(_ConstantModel(), checkpoint),
+            ), patch("spiketrace.inference.resolve_device", return_value="cpu"):
+                result = infer_video(
+                    video_path,
+                    checkpoint_path,
+                    output_dir,
+                    stride_seconds=0.2,
+                    confidence_threshold=0.5,
+                    auto_accept_confidence=0.95,
+                    device="cpu",
+                    review_queue_output=queue_path,
+                )
+
+            payload = json.loads((output_dir / "events.json").read_text(encoding="utf-8"))
+            queue = json.loads(queue_path.read_text(encoding="utf-8"))
+            self.assertTrue(payload["settings"]["state_machine_applied"])
+            self.assertEqual(payload["events"][0]["action"], "receive")
+            self.assertEqual(payload["events"][0]["raw_action"], "underhand_pass")
+            self.assertEqual(payload["events"][0]["status"], "needs_review")
+            self.assertEqual(result["review_queue_count"], 1)
+            self.assertEqual(len(queue["events"]), 1)
+            self.assertEqual(queue["events"][0]["action"], "receive")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from .constants import ACTION_LABEL_SCHEMA_VERSION, ACTION_LABELS, SAMPLING_CONTRACT
+from .constants import (
+    ACTION_LABEL_SCHEMA_VERSION,
+    ACTION_LABELS,
+    SAMPLING_CONTRACT,
+    VISUAL_ACTION_LABELS,
+    to_visual_label,
+)
 from .domain import AnnotationRecord
 from .manifest import load_manifest, summarize_manifest
 from .metrics import classification_metrics
@@ -29,12 +35,14 @@ class VideoClipDataset:
         labels: Sequence[str],
         num_frames: int,
         image_size: int,
+        label_transform: Callable[[str], str] | None = None,
     ) -> None:
         self.records = list(records)
         self.labels = list(labels)
         self.label_to_index = {label: index for index, label in enumerate(labels)}
         self.num_frames = num_frames
         self.image_size = image_size
+        self.label_transform = label_transform
 
     def __len__(self) -> int:
         return len(self.records)
@@ -49,7 +57,12 @@ class VideoClipDataset:
             image_size=self.image_size,
             crop=record.crop,
         )
-        return frames_to_tensor(frames), self.label_to_index[record.label]
+        label = (
+            self.label_transform(record.label)
+            if self.label_transform is not None
+            else record.label
+        )
+        return frames_to_tensor(frames), self.label_to_index[label]
 
 
 def _validate_annotation_bounds(records: Sequence[AnnotationRecord]) -> None:
@@ -115,6 +128,7 @@ def train_action_model(
     seed: int = 42,
     num_workers: int = 0,
     allow_train_only: bool = False,
+    visual_labels: bool = False,
 ) -> dict[str, object]:
     torch = require_torch()
     if epochs <= 0 or batch_size <= 0 or learning_rate <= 0:
@@ -133,14 +147,19 @@ def train_action_model(
     selection_split = "val" if val_records else "train"
     generalization_metrics_available = bool(val_records)
 
-    labels = list(ACTION_LABELS)
+    labels = list(VISUAL_ACTION_LABELS if visual_labels else ACTION_LABELS)
+    label_transform = to_visual_label if visual_labels else None
     output = Path(output_dir).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     selected_device = resolve_device(device)
     seed_everything(seed)
 
     train_dataset = VideoClipDataset(
-        train_records, labels=labels, num_frames=num_frames, image_size=image_size
+        train_records,
+        labels=labels,
+        num_frames=num_frames,
+        image_size=image_size,
+        label_transform=label_transform,
     )
     train_loader = torch.utils.data.DataLoader(
         train_dataset,
@@ -152,7 +171,11 @@ def train_action_model(
     val_loader = None
     if val_records:
         val_dataset = VideoClipDataset(
-            val_records, labels=labels, num_frames=num_frames, image_size=image_size
+            val_records,
+            labels=labels,
+            num_frames=num_frames,
+            image_size=image_size,
+            label_transform=label_transform,
         )
         val_loader = torch.utils.data.DataLoader(
             val_dataset,
@@ -165,7 +188,10 @@ def train_action_model(
     model = create_model(model_name, len(labels), pretrained=pretrained).to(
         selected_device
     )
-    counts = Counter(record.label for record in train_records)
+    counts = Counter(
+        label_transform(record.label) if label_transform is not None else record.label
+        for record in train_records
+    )
     class_weights = [
         len(train_records) / (len(labels) * counts[label]) if counts[label] else 0.0
         for label in labels
@@ -196,6 +222,8 @@ def train_action_model(
         "selection_split": selection_split,
         "generalization_metrics_available": generalization_metrics_available,
         "labels": labels,
+        "label_mode": "visual" if visual_labels else "semantic",
+        "visual_labels": visual_labels,
         "action_label_schema_version": ACTION_LABEL_SCHEMA_VERSION,
         "sampling_contract": SAMPLING_CONTRACT,
     }

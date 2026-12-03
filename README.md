@@ -4,9 +4,9 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 ## 当前状态（快照）
 
-- **已完成**：动作模型 MVP（七类标签、R3D-18/Tiny3D 训练、整场滑窗推理与事件导出）、美国队对德国队 90 条训练清单、Rangitoto 首轮 40 段主动学习 v2 发布（214 行训练投影）、SoCal 独立验证工作流与门禁、球员身份旁路 MVP 契约。
-- **待完成 / 阻塞**：SoCal 独立验证人工真值锁定与首个独立 `val` 基线尚未完成；人体检测/跟踪/OCR 权重、正式统计引擎、SQLite 与本地前端界面尚未接入。
-- **下一步**：完成 SoCal 独立验证真值并跑通首个独立 `val` 基线，随后执行两阶段微调，再按阶段接入球员身份、统计引擎与本地工作台。
+- **已完成**：动作模型 MVP（七类语义契约 + 可选 6 类纯视觉 `--visual-labels` 模式）、排球回合状态机（`underhand_pass` 自动还原 `receive`/`dig` 与 `auto_accepted`/`needs_review` 置信度+冲突分流）、通用事件级 tIoU 与单场总计数误差评估（`evaluate-events`）、极简本地网页切片复核器（`review-web`，支持 HTTP Range 精准流播与 `1-7` 快捷键确认）、美国队对德国队 90 条训练清单、Rangitoto 首轮 40 段主动学习 v2 发布（214 行训练投影）、SoCal 独立验证工作流与门禁、球员身份旁路 MVP 契约。
+- **待完成 / 阻塞**：SoCal 独立验证人工真值锁定与首个独立 `val` 基线尚未完成；人体检测/跟踪/OCR 权重、正式统计引擎与 SQLite 尚未接入。
+- **下一步**：完成 SoCal 独立验证真值并跑通首个独立 `val` 基线，对比 6 类视觉+状态机与旧 7 类基线的事件级 tIoU 与总计数误差，随后推进两阶段微调与局部检测/身份跟踪接入。
 - **协作与规划**：工作规则见 [AGENTS.md](AGENTS.md)，完整产品路线见 [项目规划](docs/PROJECT_PLAN.md)；历史变更直接以 Git log 为准。
 
 ## 已实现
@@ -221,7 +221,8 @@ Spike-Trace/
 │  ├─ _active_learning_review_outputs.py # v2 六文件结果渲染、验证和无覆盖发布
 │  ├─ _active_learning_selector.py # 五桶候选生成与确定性编排
 │  ├─ cli.py                     # spiketrace 命令入口
-│  ├─ constants.py               # 稳定动作标签与格式版本
+│  ├─ clip_reviewer.py           # 零依赖本地网页切片复核器（HTTP Range + 1-7 快捷键）
+│  ├─ constants.py               # 稳定动作标签（7 类语义 + 6 类纯视觉）与格式版本
 │  ├─ domain.py                  # 标注、窗口、事件等数据对象
 │  ├─ dual_crop_review.py         # 确定性双裁剪合并、自包含验证与 JSON/CSV 输出
 │  ├─ errors.py                  # 可操作的命令行错误
@@ -256,6 +257,7 @@ Spike-Trace/
 │  ├─ test_active_learning_review_observations.py # v2 观察组合、可见性合并与参与关系测试
 │  ├─ test_active_learning_review_projection.py # 训练投影、保护区间与硬负样本边界测试
 │  ├─ test_active_learning_review_outputs.py # v2 六文件发布、跨文件校验与无覆盖测试
+│  ├─ test_clip_reviewer.py      # 本地网页切片复核器 Range 流播、API 与断点续标测试
 │  ├─ test_dual_crop_review.py   # 双裁剪合并、篡改拒绝、规模与 CLI 测试
 │  ├─ test_outputs.py            # inference JSON v2 窗口成员索引输出测试
 │  ├─ test_validation_contract.py # 验证源冻结、哈希和比赛隔离
@@ -510,6 +512,26 @@ node tools\verify_rangitoto_review.mjs `
 保留，自包含验证器不会在没有原输入文件时声称重新验证该字节哈希。完整推理仍需要本地视频
 和 checkpoint；合并 JSON 的自包含审计不需要它们。format-2 JSON 保存完整窗口证据，XLSX
 只保存由该 JSON 派生的人工复核行，不复制全量窗口表。
+
+### 视觉降维、回合状态机、事件级评估与极简切片复核器
+
+为降低 `receive`/`dig` 视觉混淆并减少人工复核量，新增以下兼容链路（旧七类标注与旧 checkpoint 全部继续可用）：
+
+```powershell
+# 1. 可选 6 类纯视觉训练（将 receive/dig 投影为 underhand_pass，不改原 CSV）
+spiketrace train data\annotations.csv runs\r3d18-visual --model r3d18 --pretrained --visual-labels
+
+# 2. 整场推理默认开启排球回合状态机（还原 receive/dig，并按置信度与语法分流 auto_accepted / needs_review）
+spiketrace infer data\videos\match_020.mp4 runs\r3d18-visual\best.pt outputs\match_020 `
+  --auto-accept-confidence 0.80 --rally-gap-seconds 5.0 `
+  --review-queue-output outputs\match_020\review_queue.json
+
+# 3. 通用事件级 tIoU（>=0.5）与单场逐类总计数误差评估
+spiketrace evaluate-events outputs\match_020\events.json data\annotations_val.csv --tiou-threshold 0.5
+
+# 4. 启动极简本地网页切片复核器（自动循环播放事件前后 1.5s，数字键 1-7 一键确认落盘）
+spiketrace review-web outputs\match_020\events.json --video data\videos\match_020.mp4
+```
 
 ## 冒烟测试
 

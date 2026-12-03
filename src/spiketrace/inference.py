@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import json
 from pathlib import Path
 
 import cv2
 
-from .constants import SAMPLING_CONTRACT
+from .constants import SAMPLING_CONTRACT, UNDERHAND_PASS_LABEL
 from .domain import ActionWindow
-from .events import merge_action_windows_with_provenance
+from .events import (
+    RallyStateMachineConfig,
+    apply_rally_state_machine,
+    merge_action_windows_with_provenance,
+)
 from .ml import frames_to_tensor, load_checkpoint, require_torch, resolve_device
 from .outputs import write_inference_outputs
 from .video import (
@@ -30,6 +35,10 @@ def infer_video(
     batch_size: int = 8,
     device: str = "auto",
     crop: tuple[int, int, int, int] | None = None,
+    apply_state_machine: bool | None = None,
+    auto_accept_confidence: float = 0.80,
+    rally_gap_seconds: float = 5.0,
+    review_queue_output: str | Path | None = None,
 ) -> dict[str, object]:
     torch = require_torch()
     if batch_size <= 0:
@@ -85,7 +94,26 @@ def infer_video(
         merge_gap_seconds=merge_gap_seconds,
         min_event_seconds=min_event_seconds,
     )
-    settings = {
+    use_state_machine = (
+        UNDERHAND_PASS_LABEL in labels
+        if apply_state_machine is None
+        else apply_state_machine
+    )
+    event_triage: dict[str, dict[str, object]] | None = None
+    triage_summary: dict[str, object] | None = None
+    if use_state_machine:
+        sm_result = apply_rally_state_machine(
+            events,
+            config=RallyStateMachineConfig(
+                rally_gap_seconds=rally_gap_seconds,
+                auto_accept_confidence=auto_accept_confidence,
+            ),
+        )
+        events = sm_result.events
+        event_triage = sm_result.event_metadata
+        triage_summary = dict(sm_result.summary)
+
+    settings: dict[str, object] = {
         "device": selected_device,
         "checkpoint": str(Path(checkpoint_path).expanduser().resolve()),
         "checkpoint_sha256": _file_sha256(checkpoint_path),
@@ -94,6 +122,7 @@ def infer_video(
         "torch_version": str(torch.__version__),
         "torchvision_version": importlib.metadata.version("torchvision"),
         "video": metadata.to_dict(),
+        "labels": labels,
         "num_frames": num_frames,
         "image_size": image_size,
         "window_seconds": window_seconds,
@@ -104,7 +133,12 @@ def infer_video(
         "batch_size": batch_size,
         "crop": list(crop) if crop is not None else None,
         "sampling_contract": SAMPLING_CONTRACT,
+        "state_machine_applied": use_state_machine,
     }
+    if use_state_machine:
+        settings["auto_accept_confidence"] = auto_accept_confidence
+        settings["rally_gap_seconds"] = rally_gap_seconds
+
     json_path, csv_path = write_inference_outputs(
         output_dir,
         metadata=metadata,
@@ -113,8 +147,10 @@ def infer_video(
         windows=windows,
         settings=settings,
         event_window_indices=event_window_indices,
+        event_triage=event_triage,
+        triage_summary=triage_summary,
     )
-    return {
+    result: dict[str, object] = {
         "video": metadata.to_dict(),
         "model_version": model_version,
         "window_count": len(windows),
@@ -122,6 +158,37 @@ def infer_video(
         "events_json": str(json_path),
         "events_csv": str(csv_path),
     }
+    if triage_summary is not None:
+        result["triage_summary"] = triage_summary
+    if review_queue_output is not None:
+        queue_path = Path(review_queue_output).expanduser().resolve()
+        queue_path.parent.mkdir(parents=True, exist_ok=True)
+        review_items = []
+        for event in events:
+            if use_state_machine and event.status != "needs_review":
+                continue
+            item = event.to_dict()
+            if event_triage is not None and event.event_id in event_triage:
+                triage = event_triage[event.event_id]
+                item["rally_index"] = triage["rally_index"]
+                item["raw_action"] = triage["raw_action"]
+                item["review_reasons"] = list(triage["review_reasons"])
+            review_items.append(item)
+        queue_payload = {
+            "format_version": 1,
+            "video": metadata.to_dict(),
+            "source_events_json": str(json_path),
+            "model_version": model_version,
+            "triage_summary": triage_summary,
+            "events": review_items,
+        }
+        queue_path.write_text(
+            json.dumps(queue_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        result["review_queue_json"] = str(queue_path)
+        result["review_queue_count"] = len(review_items)
+    return result
 
 
 def _file_sha256(path: str | Path) -> str:
