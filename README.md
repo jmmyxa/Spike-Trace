@@ -4,9 +4,9 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 ## 当前状态（快照）
 
-- **已完成**：动作模型 MVP（七类语义契约 + 可选 6 类纯视觉 `--visual-labels` 模式）、排球回合状态机（`underhand_pass` 自动还原 `receive`/`dig` 与 `auto_accepted`/`needs_review` 置信度+冲突分流）、通用事件级 tIoU 与单场总计数误差评估（`evaluate-events`）、极简本地网页切片复核器（`review-web`，支持 HTTP Range 精准流播与 `1-7` 快捷键确认）、美国队对德国队 90 条训练清单、Rangitoto 首轮 40 段主动学习 v2 发布（214 行训练投影）、SoCal 独立验证工作流与门禁、球员身份旁路 MVP 契约。
-- **待完成 / 阻塞**：SoCal 独立验证人工真值锁定与首个独立 `val` 基线尚未完成；人体检测/跟踪/OCR 权重、正式统计引擎与 SQLite 尚未接入。
-- **下一步**：完成 SoCal 独立验证真值并跑通首个独立 `val` 基线，对比 6 类视觉+状态机与旧 7 类基线的事件级 tIoU 与总计数误差，随后推进两阶段微调与局部检测/身份跟踪接入。
+- **已完成**：动作模型 MVP（七类语义契约 + 6 类纯视觉 `--visual-labels`）、排球回合状态机（`underhand_pass` 还原 `receive`/`dig` + `auto_accepted`/`needs_review` 分流）、通用事件级 tIoU 与总计数误差评估（`evaluate-events`）、本地网页复核器（`review-web` & `review-truth-web`）、214 条两场训练数据（USA-Germany 90 + Rangitoto 124）、**SoCal 独立 `val` 6 分钟金标准已锁定**（`socal_cup_c2_validation.json`/`.csv`，27 条六类全覆盖 C2 动作 + 333 秒背景）、**首个独立 `val` 基线已跑通**（旧 90 条单场 bootstrap R3D-18 在 `threshold=0.5` 下预测 0 条事件，Event Macro F1 = `0.000`，Window Macro F1 = `0.137`，证实单场 90 条模型无法跨场馆泛化）。
+- **待完成 / 阻塞**：尚未在 214 条两场数据上使用 `--visual-labels` + SoCal 独立 `val` 训练新模型并对比基线；人体检测/跟踪/OCR 权重、正式统计引擎与 SQLite 尚未接入。
+- **下一步**：在 RTX 5080 上用 214 条两场训练数据 + 锁定 SoCal `val` 跑新 R3D-18（对比 6 类视觉+状态机 vs 7 类），以独立 `val` 的 Event F1 / tIoU / 总计数误差衡量提升，再决定是否切向 YOLO 局部 ROI/骨骼点路线。
 - **协作与规划**：工作规则见 [AGENTS.md](AGENTS.md)，完整产品路线见 [项目规划](docs/PROJECT_PLAN.md)；历史变更直接以 Git log 为准。
 
 ## 已实现

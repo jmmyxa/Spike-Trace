@@ -439,6 +439,14 @@ def iter_sequential_video_clip_batches(
             next_required_index = min(
                 clip.frame_indices[clip.next_frame_slot] for clip in active_clips
             )
+            if decoded_frame_index == -1 and next_required_index > 120:
+                seek_target = max(0, next_required_index - 30)
+                if capture.set(cv2.CAP_PROP_POS_FRAMES, seek_target):
+                    actual_pos = round(float(capture.get(cv2.CAP_PROP_POS_FRAMES)))
+                    if 0 <= actual_pos <= next_required_index:
+                        decoded_frame_index = actual_pos - 1
+                    else:
+                        capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             while decoded_frame_index < next_required_index:
                 if not capture.grab():
                     raise VideoError(
