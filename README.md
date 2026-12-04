@@ -4,10 +4,32 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 ## 当前状态（快照）
 
-- **已完成**：动作模型 MVP（七类语义契约 + 6 类纯视觉 `--visual-labels`）、排球回合状态机（`underhand_pass` 还原 `receive`/`dig` + `auto_accepted`/`needs_review` 分流）、通用事件级 tIoU 与总计数误差评估（`evaluate-events`）、本地网页复核器（`review-web` & `review-truth-web`）、214 条两场训练数据（USA-Germany 90 + Rangitoto 124）、**SoCal 独立 `val` 6 分钟金标准已锁定**（`socal_cup_c2_validation.json`/`.csv`，27 条六类全覆盖 C2 动作 + 333 秒背景）、**首个独立 `val` 基线已跑通**（旧 90 条单场 bootstrap R3D-18 在 `threshold=0.5` 下预测 0 条事件，Event Macro F1 = `0.000`，Window Macro F1 = `0.137`，证实单场 90 条模型无法跨场馆泛化）。
-- **待完成 / 阻塞**：尚未在 214 条两场数据上使用 `--visual-labels` + SoCal 独立 `val` 训练新模型并对比基线；人体检测/跟踪/OCR 权重、正式统计引擎与 SQLite 尚未接入。
-- **下一步**：在 RTX 5080 上用 214 条两场训练数据 + 锁定 SoCal `val` 跑新 R3D-18（对比 6 类视觉+状态机 vs 7 类），以独立 `val` 的 Event F1 / tIoU / 总计数误差衡量提升，再决定是否切向 YOLO 局部 ROI/骨骼点路线。
-- **协作与规划**：工作规则见 [AGENTS.md](AGENTS.md)，完整产品路线见 [项目规划](docs/PROJECT_PLAN.md)；历史变更直接以 Git log 为准。
+- **技术路线已定稿**：正式停止在“全半场 `112×112` R3D-18”上继续堆数据（已作为历史基线封存）；新主线确立为 **「多帧排球追踪（TrackNetV3/VballNet）+ YOLO-Pose 2D 骨骼跟踪 + 触球拐点事件发现 + 轻量局部几何分类器 + 排球回合状态机」**。
+- **已完成与实测基线（同一锁定 SoCal 6 分钟 / 27 动作独立 `val`）**：
+  - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景）。
+  - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`（阈值 `0.50` / `0.35` 均 0 命中）。
+  - 新 214 条两场 R3D-18 对照：6 类纯视觉 `--visual-labels` + 状态机在独立窗口验证胜过 7 类（`0.401` vs `0.314`），但在完整 360 秒滑窗上事件级 Macro F1 停在 `0.208–0.266`，证实全半场 3D-CNN 小样本跨场馆天花板。
+  - Step 1 骨骼点 PoC（零新增标注）：`YOLO11s-Pose` 在陌生 SoCal 上检出率达 **`88.2%`**（与训练集 `87.9%` 几乎零衰减）；仅 1.7K 参数的纯骨骼几何 MLP 在“缺球追踪、盲猜单球员”下已跑出 `val_macro_f1 = 0.338`（`underhand_pass` F1=`0.500`、`background` F1=`0.806`）；同时实测单帧 YOLO 排球检出率在 SoCal 上跌至 **`9.0%`**，直接锁定下一核心攻关点为**多帧排球追踪器**。
+- **下一步**：接入多帧排球追踪器（TrackNetV3 / VballNet），在锁定 SoCal 6 分钟上验证球轨迹检出率与触球拐点召回率，随后将「球轨迹矢量 + 触球球员归一化骨骼」合入轻量分类器，在 SoCal 360 秒上正式刷新事件级 Macro F1，并打通同一套球员轨迹到 `identity/` 号码归属。
+- **工作规则**：见 [AGENTS.md](AGENTS.md)；历史变更以 Git log 为准。
+
+## 确认的技术路线（新主线）
+
+```text
+1080p 原视频（固定机位）
+├─ Layer 1 通用视觉感知（强预训练，脱离场馆纹理）
+│  ├─ [1A] 多帧排球轨迹追踪：TrackNetV3 / VballNet（解决 10px 高速模糊小球）
+│  ├─ [1B] 球员检测 + 17 点 2D 骨骼 + 跟踪：YOLO-Pose + ByteTrack
+│  └─ [1C] 轻量场地标定：每场开局点 4 个球场角点 → 单应性矩阵分半场与站位
+├─ Layer 2 触球事件发现（替代整场滑窗）
+│  └─ 球轨迹速度/方向拐点 + 球到球员手腕/躯干最近距离 → 精准定位触球时刻 t* 与触球球员 track_id*
+├─ Layer 3 轻量局部动作分类器（6 类纯视觉，免疫球馆/灯光/球衣变化）
+│  └─ 触球前后 ±0.5s 归一化 2D 骨骼序列 + 球相对运动矢量 → 轻量 1D-TCN / MLP
+└─ Layer 4 回合状态机 + 身份归属 + 评估复核（复用现有资产）
+   ├─ events.py 回合状态机（underhand_pass → receive/dig + auto_accepted/needs_review 分流）
+   ├─ identity/ 多帧球衣号码聚合（仅对触球命中的 track_id）
+   └─ 锁定 SoCal 金标准 + evaluate-events（tIoU / 总计数误差）+ review-web 网页复核器
+```
 
 ## 已实现
 
