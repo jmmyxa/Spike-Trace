@@ -390,6 +390,77 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify_validation = subparsers.add_parser("verify-validation")
     verify_validation.add_argument("output_dir", type=Path); verify_validation.add_argument("--repo-root", type=Path, required=True); verify_validation.add_argument("--video-root", type=Path, required=True)
+
+    calibrate_court = subparsers.add_parser(
+        "calibrate-court",
+        help="Calibrate canonical 9m x 18m court homography from 4+ image/world point correspondences.",
+    )
+    calibrate_court.add_argument("--match-id", required=True)
+    calibrate_court.add_argument("--video-width", type=_positive_int, required=True)
+    calibrate_court.add_argument("--video-height", type=_positive_int, required=True)
+    calibrate_court.add_argument(
+        "--image-points",
+        required=True,
+        help="Semicolon-separated pixel points, e.g. '526,487;1060,471;296,652;1435,612'.",
+    )
+    calibrate_court.add_argument(
+        "--world-points",
+        default="0,0;9,0;0,18;9,18",
+        help="Semicolon-separated court points in meters (default: 4 outer corners '0,0;9,0;0,18;9,18').",
+    )
+    calibrate_court.add_argument("--output", type=Path, required=True)
+    calibrate_court.add_argument("--video", type=Path, help="Optional video path to render verification overlay.")
+    calibrate_court.add_argument("--overlay-seconds", type=float, default=10.0)
+    calibrate_court.add_argument("--overlay-output", type=Path)
+
+    extract_bp = subparsers.add_parser(
+        "extract-ball-pose",
+        help="Extract cached VballNet/RAVEL ball trajectories and YOLO-Pose skeletons for a video segment.",
+    )
+    extract_bp.add_argument("video", type=Path)
+    extract_bp.add_argument("output_npz", type=Path)
+    extract_bp.add_argument("--start-seconds", type=float, default=0.0)
+    extract_bp.add_argument("--end-seconds", type=float, required=True)
+    extract_bp.add_argument("--v4c-model", type=Path)
+    extract_bp.add_argument("--grid-model", type=Path)
+    extract_bp.add_argument("--ravel-model", type=Path)
+    extract_bp.add_argument("--pose-model", type=Path)
+    extract_bp.add_argument("--target-fps", type=_positive_float, default=30.0)
+    extract_bp.add_argument("--pose-stride", type=_positive_int, default=2)
+    extract_bp.add_argument("--pose-imgsz", type=_positive_int, default=960)
+    extract_bp.add_argument("--pose-batch-size", type=_positive_int, default=16)
+    extract_bp.add_argument("--pose-device", default="0")
+    extract_bp.add_argument("--ravel-clip-stride", type=_positive_int)
+
+    detect_contacts_p = subparsers.add_parser(
+        "detect-contacts",
+        help="Discover ball-player contacts from a cached Ball+Pose .npz and 9m x 18m court calibration.",
+    )
+    detect_contacts_p.add_argument("cache_npz", type=Path)
+    detect_contacts_p.add_argument("court_json", type=Path)
+    detect_contacts_p.add_argument("output_json", type=Path)
+    detect_contacts_p.add_argument("--target-side", choices=("near", "far"))
+    detect_contacts_p.add_argument("--rally-id")
+    detect_contacts_p.add_argument("--dv-threshold", type=float, default=450.0)
+    detect_contacts_p.add_argument("--min-ball-speed", type=float, default=250.0)
+    detect_contacts_p.add_argument("--max-player-dist", type=float, default=0.95)
+    detect_contacts_p.add_argument("--ravel-touch-near", type=float, default=0.45)
+    detect_contacts_p.add_argument("--ravel-touch-far", type=float, default=0.08)
+    detect_contacts_p.add_argument("--no-ravel-touch", action="store_true")
+
+    predict_contacts_p = subparsers.add_parser(
+        "predict-contacts",
+        help="Classify discovered contacts with a court-normalized Ball+Pose classifier and rally state machine.",
+    )
+    predict_contacts_p.add_argument("contacts_json", type=Path)
+    predict_contacts_p.add_argument("cache_npz", type=Path)
+    predict_contacts_p.add_argument("court_json", type=Path)
+    predict_contacts_p.add_argument("checkpoint", type=Path)
+    predict_contacts_p.add_argument("output_dir", type=Path)
+    predict_contacts_p.add_argument("--video-id", required=True)
+    predict_contacts_p.add_argument("--model-version", default="ball-pose-court-v1")
+    predict_contacts_p.add_argument("--event-half-window", type=_positive_float, default=0.5)
+    predict_contacts_p.add_argument("--no-state-machine", action="store_true")
     return parser
 
 
@@ -741,6 +812,173 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
     if args.command == "verify-validation":
         from .validation_outputs import verify_validation_outputs
         return verify_validation_outputs(args.output_dir, repo_root=args.repo_root, video_root=args.video_root)
+
+    if args.command == "calibrate-court":
+        from .court import (
+            calibrate_court,
+            parse_point_pairs,
+            render_court_overlay,
+            save_court_calibration,
+        )
+
+        world_pts = parse_point_pairs(args.world_points)
+        image_pts = parse_point_pairs(args.image_points)
+        calibration = calibrate_court(
+            world_pts,
+            image_pts,
+            match_id=args.match_id,
+            video_width=args.video_width,
+            video_height=args.video_height,
+        )
+        saved_path = save_court_calibration(calibration, args.output)
+        result: dict[str, object] = {
+            "calibration_json": str(saved_path.resolve()),
+            "match_id": calibration.match_id,
+            "num_points": len(calibration.world_points),
+        }
+        if args.video is not None and args.overlay_output is not None:
+            import cv2
+
+            cap = cv2.VideoCapture(str(args.video))
+            if not cap.isOpened():
+                raise OSError(f"Could not open video for overlay: {args.video}")
+            try:
+                fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+                cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, round(args.overlay_seconds * fps)))
+                ok, frame = cap.read()
+            finally:
+                cap.release()
+            if not ok:
+                raise OSError(f"Could not read frame at {args.overlay_seconds}s from {args.video}")
+            overlay = render_court_overlay(frame, calibration)
+            args.overlay_output.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(args.overlay_output), overlay)
+            result["overlay_image"] = str(args.overlay_output.resolve())
+        return result
+
+    if args.command == "extract-ball-pose":
+        from .ball_pose import extract_segment_ball_pose, save_ball_pose_cache
+
+        cache = extract_segment_ball_pose(
+            args.video,
+            start_seconds=args.start_seconds,
+            end_seconds=args.end_seconds,
+            v4c_model_path=args.v4c_model,
+            grid_model_path=args.grid_model,
+            ravel_model_path=args.ravel_model,
+            pose_model_path=args.pose_model,
+            target_fps=args.target_fps,
+            pose_stride=args.pose_stride,
+            pose_imgsz=args.pose_imgsz,
+            pose_batch_size=args.pose_batch_size,
+            pose_device=args.pose_device,
+            ravel_clip_stride=args.ravel_clip_stride,
+        )
+        saved_npz = save_ball_pose_cache(cache, args.output_npz)
+        return {
+            "cache_npz": str(saved_npz.resolve()),
+            "num_frames": cache.num_frames,
+            "eff_fps": round(cache.eff_fps, 3),
+            "video_width": cache.video_width,
+            "video_height": cache.video_height,
+        }
+
+    if args.command == "detect-contacts":
+        from .ball_pose import load_ball_pose_cache
+        from .contacts import (
+            ContactDiscoveryConfig,
+            discover_contacts,
+            write_contacts_json,
+        )
+        from .court import load_court_calibration
+
+        cache = load_ball_pose_cache(args.cache_npz)
+        calibration = load_court_calibration(args.court_json)
+        cfg = ContactDiscoveryConfig(
+            dv_threshold_px_per_sec=args.dv_threshold,
+            min_ball_speed_px_per_sec=args.min_ball_speed,
+            max_player_dist_norm=args.max_player_dist,
+            use_ravel_touch=not args.no_ravel_touch,
+            ravel_touch_threshold_near=args.ravel_touch_near,
+            ravel_touch_threshold_far=args.ravel_touch_far,
+        )
+        contacts = discover_contacts(
+            cache,
+            calibration,
+            target_side=args.target_side,
+            config=cfg,
+            rally_id=args.rally_id,
+        )
+        out_path = write_contacts_json(
+            contacts,
+            args.output_json,
+            metadata={
+                "cache_npz": str(args.cache_npz),
+                "court_json": str(args.court_json),
+                "target_side": args.target_side,
+            },
+        )
+        return {
+            "contacts_json": str(out_path.resolve()),
+            "contact_count": len(contacts),
+        }
+
+    if args.command == "predict-contacts":
+        import csv as _csv
+
+        from .ball_pose import load_ball_pose_cache
+        from .contact_classifier import (
+            classify_contacts_to_events,
+            load_contact_classifier,
+        )
+        from .contacts import load_contacts_json
+        from .court import load_court_calibration
+        from .outputs import EVENT_FIELDS
+
+        contacts = load_contacts_json(args.contacts_json)
+        cache = load_ball_pose_cache(args.cache_npz)
+        calibration = load_court_calibration(args.court_json)
+        bundle = load_contact_classifier(args.checkpoint)
+        events, sm_result = classify_contacts_to_events(
+            contacts,
+            cache,
+            calibration,
+            bundle,
+            video_id=args.video_id,
+            model_version=args.model_version,
+            event_half_window_seconds=args.event_half_window,
+            apply_state_machine=not args.no_state_machine,
+        )
+        out_dir = args.output_dir.expanduser().resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        events_json = out_dir / "events.json"
+        events_csv = out_dir / "events.csv"
+        serialized = []
+        triage_map = sm_result.event_metadata if sm_result is not None else {}
+        for ev in events:
+            row = ev.to_dict()
+            if ev.event_id in triage_map:
+                row.update(triage_map[ev.event_id])
+            serialized.append(row)
+        payload = {
+            "video_id": args.video_id,
+            "model_version": args.model_version,
+            "event_count": len(serialized),
+            "events": serialized,
+            "triage_summary": sm_result.summary if sm_result is not None else None,
+        }
+        events_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with events_csv.open("w", encoding="utf-8", newline="") as handle:
+            writer = _csv.DictWriter(handle, fieldnames=EVENT_FIELDS)
+            writer.writeheader()
+            for ev in events:
+                writer.writerow(ev.to_dict())
+        return {
+            "events_json": str(events_json),
+            "events_csv": str(events_csv),
+            "event_count": len(events),
+            "triage_summary": sm_result.summary if sm_result is not None else None,
+        }
 
     raise ValueError(f"Unknown command: {args.command}")
 

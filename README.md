@@ -4,13 +4,16 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 ## 当前状态（快照）
 
-- **技术路线已定稿**：正式停止在“全半场 `112×112` R3D-18”上继续堆数据（已作为历史基线封存）；新主线确立为 **「多帧排球追踪（TrackNetV3/VballNet）+ YOLO-Pose 2D 骨骼跟踪 + 触球拐点事件发现 + 轻量局部几何分类器 + 排球回合状态机」**。
-- **已完成与实测基线（同一锁定 SoCal 6 分钟 / 27 动作独立 `val`）**：
+- **新四层主线已正式落库 `main`**：已落地 `court.py`（4 点 `9m×18m` 球场单应性标定）、`ball_pose.py`（`VballNetV4c`/`GridV2b` + `RAVEL-VB-013` + `YOLO-Pose` 抽取与融合缓存）、`contacts.py`（平滑飞行轨 + 去重力物理拐点 + `9m×18m` 场内球员 + `RAVEL Touch` 联合触球发现）和 `contact_classifier.py`（28 维 `9m×18m` 球+骨骼轻量分类器 + 回合状态机），并提供 `calibrate-court` / `extract-ball-pose` / `detect-contacts` / `predict-contacts` 四个 CLI 命令。
+- **已完成与实测基线（同一锁定 SoCal 6 分钟 / 27 动作独立 `val`，零新增标注）**：
   - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景）。
-  - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`（阈值 `0.50` / `0.35` 均 0 命中）。
-  - 新 214 条两场 R3D-18 对照：6 类纯视觉 `--visual-labels` + 状态机在独立窗口验证胜过 7 类（`0.401` vs `0.314`），但在完整 360 秒滑窗上事件级 Macro F1 停在 `0.208–0.266`，证实全半场 3D-CNN 小样本跨场馆天花板。
-  - Step 1 骨骼点 PoC（零新增标注）：`YOLO11s-Pose` 在陌生 SoCal 上检出率达 **`88.2%`**（与训练集 `87.9%` 几乎零衰减）；仅 1.7K 参数的纯骨骼几何 MLP 在“缺球追踪、盲猜单球员”下已跑出 `val_macro_f1 = 0.338`（`underhand_pass` F1=`0.500`、`background` F1=`0.806`）；同时实测单帧 YOLO 排球检出率在 SoCal 上跌至 **`9.0%`**，直接锁定下一核心攻关点为**多帧排球追踪器**。
-- **下一步**：接入多帧排球追踪器（TrackNetV3 / VballNet），在锁定 SoCal 6 分钟上验证球轨迹检出率与触球拐点召回率，随后将「球轨迹矢量 + 触球球员归一化骨骼」合入轻量分类器，在 SoCal 360 秒上正式刷新事件级 Macro F1，并打通同一套球员轨迹到 `identity/` 号码归属。
+  - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`。
+  - 旧 214 条两场 R3D-18 对照（33M 参数）：全 360 秒滑窗 Event Macro F1 停在 `0.208`（6 类视觉 + 状态机，`tIoU0.5=0.139`）至 `0.266`（7 类 `thr=0.35`，`tIoU0.5=0.094`）。
+  - **新四层主线端到端实测（零新增标注、1.1K 参数零 RGB 分类器）**：
+    - 排球检出率：单帧 YOLO `9.0%` → 多帧 `VballNetV4c` `72.4%`（`0/27` 全盲）→ 三模型融合 **`81.8%`**（提升 **9.1 倍**）；`YOLO11s-Pose` 跨场馆检出率 **`88.2%`**。
+    - 零训练触球发现（AND 联合门控）：从 900 滑窗压缩至 **30 条 C2 触球候选**（真值 27 条），**Contact Precision `63.3%` / Recall `70.4%` / Contact F1 `0.667`**。
+    - 完整 360 秒端到端：**Event Macro F1 = `0.297`**（+42.6% vs 6 类 R3D-18）、**tIoU≥0.5 Macro F1 = `0.177`**（+88.5% vs 7 类 R3D-18）、总计数误差腰斩至 **`5`**，**首次在陌生球馆实现六类动作全部破零**（`ser 0.44 / dig 0.40 / att 0.29 / set 0.25 / rec 0.20 / blo 0.20`）。
+- **下一步**：围绕已落库的新四层主线拉升实用精度（目标 Event Macro F1 `0.65–0.75+`）：(1) `RAVEL-VB-013` 重叠滑窗 + 双边球权交替过滤把 Contact F1 推向 `0.80+`；(2) Layer 3 融合“触球人局部紧致裁剪视觉特征 + 30fps 球轨骨骼时序 + 回合 1-2-3 触球语法解码”，再通过 `review-web` 高效补充 300–500 条精准对齐触球样本；(3) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
 - **工作规则**：见 [AGENTS.md](AGENTS.md)；历史变更以 Git log 为准。
 
 ## 确认的技术路线（新主线）
@@ -247,8 +250,12 @@ Spike-Trace/
 │  ├─ _active_learning_review_projection.py # 训练投影、保护区间与限定硬负样本
 │  ├─ _active_learning_review_outputs.py # v2 六文件结果渲染、验证和无覆盖发布
 │  ├─ _active_learning_selector.py # 五桶候选生成与确定性编排
+│  ├─ ball_pose.py               # 多帧排球追踪（VballNet/RAVEL-VB-013）、YOLO-Pose 抽取、轨迹融合与 .npz 缓存
 │  ├─ cli.py                     # spiketrace 命令入口
 │  ├─ clip_reviewer.py           # 零依赖本地网页切片复核器（HTTP Range + 1-7 快捷键）
+│  ├─ contact_classifier.py      # 28 维 9m×18m 球+骨骼轻量分类器训练/推理与状态机衔接
+│  ├─ contacts.py                # 平滑球轨 + 去重力物理拐点 + 9m×18m 球场 + RAVEL Touch 触球发现器
+│  ├─ court.py                   # 4 点 9m×18m 球场单应性标定、像素/米坐标投影与校验覆盖图
 │  ├─ rally_truth_reviewer.py    # prediction-blind 36 回合真值网页标注器（实时写入 truth-draft.json）
 │  ├─ constants.py               # 稳定动作标签（7 类语义 + 6 类纯视觉）与格式版本
 │  ├─ domain.py                  # 标注、窗口、事件等数据对象
@@ -285,7 +292,11 @@ Spike-Trace/
 │  ├─ test_active_learning_review_observations.py # v2 观察组合、可见性合并与参与关系测试
 │  ├─ test_active_learning_review_projection.py # 训练投影、保护区间与硬负样本边界测试
 │  ├─ test_active_learning_review_outputs.py # v2 六文件发布、跨文件校验与无覆盖测试
+│  ├─ test_ball_pose.py          # 多帧球轨融合、平滑分段、异常点剔除与 .npz 缓存测试
 │  ├─ test_clip_reviewer.py      # 本地网页切片复核器 Range 流播、API 与断点续标测试
+│  ├─ test_contact_classifier.py # 28 维球+骨骼特征不变性、轻量分类器训练/存取与端到端预测测试
+│  ├─ test_contacts.py           # 抛物线去重力防误报、触球拐点发现、场内半场过滤与 CLI 测试
+│  ├─ test_court.py              # 4 点 9m×18m 球场单应性计算、像素/米往返投影与边界校验测试
 │  ├─ test_rally_truth_reviewer.py # prediction-blind 36 回合真值网页标注与真值门禁测试
 │  ├─ test_dual_crop_review.py   # 双裁剪合并、篡改拒绝、规模与 CLI 测试
 │  ├─ test_outputs.py            # inference JSON v2 窗口成员索引输出测试
