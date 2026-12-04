@@ -221,9 +221,8 @@ Spike-Trace/
 │  │  ├─ 2026-08-10-design.md     # 检测、跟踪、号码与人工复核契约
 │  │  ├─ 2026-09-05-mvp.md        # 身份运行时 MVP 与当前边界
 │  │  └─ 2026-09-05-component-integration.md # 开源检测/跟踪/OCR 接入建议
-│  ├─ product/
-│  │  └─ mvp-workflow-design.md   # 导入、复核、评估、统计和导出流程
-│  └─ PROJECT_PLAN.md            # 产品边界、技术决策与阶段路线
+│  └─ product/
+│     └─ mvp-workflow-design.md   # 导入、复核、评估、统计和导出流程
 ├─ examples/                     # 标注格式示例
 ├─ outputs/expansion-batch-01/
 │  └─ *_expansion_batch_01.xlsx  # 可跨设备填写并提交的完整回合补标工作簿
