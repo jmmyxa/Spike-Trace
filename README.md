@@ -13,6 +13,7 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
     - 零训练触球发现（更正全 `near` 半场后）：**召回 `23/27 = 85.2%`**（`receive 5/5`、`set 5/5`、`block 3/3`、`dig 4/5`、`serve 3/4`、`attack 3/5`），Contact F1 = `0.657`。
     - Layer 3 动作分类（27 条陌生 SoCal 动作）：10× 触球人紧致裁剪 `R3D-18` 准确率跃升至 **`66.7%`**（Macro F1 = **`0.545`**，`serve 0.86 / pass 0.83 / set 0.57 / attack 0.46`），融合 `9m×18m` 球场骨骼 MLP 后 `block` 同步拉升至 **`0.57`**。
     - 完整 360 秒端到端：多模态融合 + 1-2-3 触球 Viterbi 序列解码刷新全项目纪录——**Event Macro F1 = `0.349`、`TP = 14/27（51.9%）`**（`set 0.55 / dig 0.47 / att 0.43 / ser 0.36 / rec 0.29`，50/50 融合下 `blo 0.44`）。
+- **球员身份旁路流水线已合入 `main`**：已落地 `identity/{tracker,ocr,pipeline,review,review_ui.html}`（`yolo11s-pose.pt` + 固定机位 BoT-SORT + CIE-LAB 色度纯度与 OCR 号码跳变切分 + 可插拔 `RapidDet + PARSeq` 球衣 OCR + 防低置信与非花名册反超多帧门禁 + 同帧同号唯一性冲突降级）及零外部依赖本地复核窗口（`tools/review_identity.py`，支持 `mixed_track` 标注与批量确认）；跨比赛 7 回合人工核验（55 条已复核轨迹，未触碰 SoCal 独立验证集）自动确认精确率 **`100.0%`（34/34）**、覆盖率 **`79.1%`（34/43）**（Rangitoto 1080p 近端 16/16，覆盖率 `94.1%`）。
 - **下一步**：(1) 用已落库的 `detect-contacts` 扫 2–3 场新/未标比赛直接喂给 `review-web` 补标 1 轮（+300–500 条精准对齐触球样本），把陌生球馆端到端 Event Macro F1 推上实用级 **`0.65–0.75+`**；(2) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
 - **工作规则**：见 [AGENTS.md](AGENTS.md)；历史变更以 Git log 为准。
 
@@ -54,7 +55,7 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 - 独立验证评估：对可见动作执行确定性事件匹配，生成一秒窗口分类指标、覆盖率、可见性排除和混淆诊断报告。
 - 分段推理对侧区间映射、裁剪、参数和解码异常统一 fail-closed 抛出验证错误；无裁剪的 non_rally 显式排除。
 - SoCal 独立验证提供显式路径 CLI 门禁（`freeze-validation-video`、`prepare-validation-rallies`、`init/validate/lock/verify-validation-truth`、`verify-validation-isolation`、`evaluate-validation`、`verify-validation`）。评估结果以不可覆盖的五文件 bundle 写入 `outputs/validation/socal-cup-c2-baseline/`：`metrics.json`、`confusion_matrix.csv`、`predicted-events.json`、`predicted-events.csv` 和 `run-manifest.json`。
-- 球员身份旁路 MVP：检测/轨迹/号码数据契约、多帧号码聚合，以及仅将已确认美国队号码关联到动作事件。
+- 球员身份旁路流水线：检测/轨迹/号码数据契约（泛化支持 `target`/`usa`）、固定机位 BoT-SORT 姿态追踪与 CIE-LAB 色度纯度/OCR 跳变切分、可插拔 `RapidDet + PARSeq` 球衣 OCR 适配器、防低置信与非花名册反超多帧聚合门禁、同帧同号唯一性冲突降级、本地交互复核窗口（`tools/review_identity.py`，原子保存 `identity_reviews.json`），以及批量审计与事件旁路关联（`tools/run_identity_benchmark_batch.py`、`tools/audit_action_identity_join.py`）。
 
 ## SoCal Cup 独立验证（当前 Stage A）
 

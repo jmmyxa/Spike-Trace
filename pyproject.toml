@@ -37,4 +37,4 @@ spiketrace = "spiketrace.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-spiketrace = ["py.typed"]
+spiketrace = ["py.typed", "identity/*.html"]

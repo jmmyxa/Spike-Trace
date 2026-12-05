@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from ..domain import ActionEvent
-from .models import IdentityAssignment
+from .models import TARGET_TEAMS, IdentityAssignment
 
 
 def apply_identity_assignments(
@@ -28,7 +28,7 @@ def apply_identity_assignments(
             for item in assignment_items
             if item.start_ms < event.end_ms and item.end_ms > event.start_ms
             and (not require_confirmed or item.confirmed)
-            and item.team == "usa"
+            and item.team in TARGET_TEAMS
         ]
         if not overlaps:
             output.append(event)

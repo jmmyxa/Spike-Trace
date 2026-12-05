@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 COURT_SIDES = frozenset({"near", "far", "unknown"})
-TEAMS = frozenset({"usa", "opponent", "unknown", "out_of_scope"})
+TARGET_TEAMS = frozenset({"target", "usa"})
+TEAMS = frozenset({"target", "usa", "opponent", "unknown", "out_of_scope"})
 VISIBILITY_STATES = frozenset(
     {"visible_clear", "visible_blurred", "occluded", "back_only", "front_only", "not_visible"}
 )
