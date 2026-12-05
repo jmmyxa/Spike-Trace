@@ -6,14 +6,14 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 - **新四层主线已正式落库 `main`（含多模态紧致裁剪与 1-2-3 回合 Viterbi 解码）**：已落地 `court.py`（4 点 `9m×18m` 球场单应性标定）、`ball_pose.py`（`VballNetV4c`/`GridV2b` + `RAVEL-VB-013` + `YOLO-Pose` 抽取与融合缓存）、`contacts.py`（平滑飞行轨 + 去重力物理拐点 + `9m×18m` 场内球员 + `RAVEL Touch` 联合触球发现）、`contact_classifier.py`（28 维 `9m×18m` 球+骨骼轻量分类器 + 1-2-3 触球 Viterbi 序列解码 + 回合状态机）和 `player_crop_classifier.py`（10× 触球人紧致裁剪 `R3D-18` 多模态视觉分类器），并提供 `calibrate-court` / `extract-ball-pose` / `detect-contacts` / `predict-contacts` 四个 CLI 命令。
 - **已完成与实测基线（同一锁定 SoCal 6 分钟 / 27 动作独立 `val`，零新增标注）**：
-  - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景）。*排查发现：原 `socal_cup_c2_side_map.json` 误将第 2 局标为 `far`，实查视频帧证实美国青少年赛事局间不换边，C2 Attack 三局均在 `near` 半场。*
+  - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景；已实查三局视频帧更正并重新锁定第 2 局半场为 `near`，三局均为 `near/near/near`，通过 `verify-validation-truth` 与 `verify-validation-isolation` 门禁）。
   - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`；旧 214 条全半场 R3D-18 最优 Event Macro F1 = `0.266`（`tIoU0.5=0.094`）。
   - **新四层主线端到端实测（仅 111 条旧正样本、零 SoCal 标注）**：
     - 排球检出率：单帧 YOLO `9.0%` → 三模型融合 **`81.8%`**（提升 **9.1 倍**）；`YOLO11s-Pose` 跨场馆检出率 **`88.2%`**。
-    - 零训练触球发现：按原 `near/far/near` 映射 Contact F1 = `0.667`（近半场召回 `17/19 = 89.5%`、Contact F1 = **`0.723`**）；按三局真实 `near` 半场召回飙升至 **`23/27 = 85.2%`**（`receive 5/5`、`set 5/5`、`block 3/3`）。
+    - 零训练触球发现（更正全 `near` 半场后）：**召回 `23/27 = 85.2%`**（`receive 5/5`、`set 5/5`、`block 3/3`、`dig 4/5`、`serve 3/4`、`attack 3/5`），Contact F1 = `0.657`。
     - Layer 3 动作分类（27 条陌生 SoCal 动作）：10× 触球人紧致裁剪 `R3D-18` 准确率跃升至 **`66.7%`**（Macro F1 = **`0.545`**，`serve 0.86 / pass 0.83 / set 0.57 / attack 0.46`），融合 `9m×18m` 球场骨骼 MLP 后 `block` 同步拉升至 **`0.57`**。
-    - 完整 360 秒端到端：多模态融合 + 1-2-3 触球 Viterbi 序列解码刷新全项目纪录（按原锁定 `near/far/near` 映射 Event Macro F1 = **`0.335`**、`TP=11/27`；按真实全 `near` 半场 Event Macro F1 = **`0.349`**、**`TP=14/27`**，`set 0.55 / dig 0.47 / att 0.43 / ser 0.36 / rec 0.29`）。
-- **下一步**：(1) 确认是否更新 `socal_cup_c2_side_map.json` 第 2 局换边标注；(2) 用已落库的 `detect-contacts` 扫 2–3 场新比赛直接喂给 `review-web` 补标 1 轮（+300–500 条精准对齐触球样本），把陌生球馆端到端 Event Macro F1 推上实用级 **`0.65–0.75+`**；(3) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
+    - 完整 360 秒端到端：多模态融合 + 1-2-3 触球 Viterbi 序列解码刷新全项目纪录——**Event Macro F1 = `0.349`、`TP = 14/27（51.9%）`**（`set 0.55 / dig 0.47 / att 0.43 / ser 0.36 / rec 0.29`，50/50 融合下 `blo 0.44`）。
+- **下一步**：(1) 用已落库的 `detect-contacts` 扫 2–3 场新/未标比赛直接喂给 `review-web` 补标 1 轮（+300–500 条精准对齐触球样本），把陌生球馆端到端 Event Macro F1 推上实用级 **`0.65–0.75+`**；(2) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
 - **工作规则**：见 [AGENTS.md](AGENTS.md)；历史变更以 Git log 为准。
 
 ## 确认的技术路线（新主线）
@@ -202,7 +202,7 @@ Spike-Trace/
 │  └─ *_match.json               # 比赛信息、当前清单、复核状态与半场区间
 ├─ data/validation/
 │  ├─ socal_cup_c2_video.json     # SoCal 源视频的固定路径、SHA-256 和元数据声明
-│  ├─ socal_cup_c2_side_map.json  # 已确认的 SoCal 三局起止与 C2 换边映射（near/far/near）
+│  ├─ socal_cup_c2_side_map.json  # 已确认的 SoCal 三局起止与 C2 半场映射（三局均 near）
 │  ├─ socal_cup_c2_rally_queue.json # 整场 136 个比赛内运动候选队列
 │  ├─ socal_cup_c2_gold_subset_queue.json # 早期运动候选分层 36 项队列
 │  ├─ socal_cup_c2_truth-draft.json # 早期 36 项草稿

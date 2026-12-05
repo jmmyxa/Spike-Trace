@@ -409,9 +409,9 @@
       "coverage_confirmed": true,
       "crop": [
         0,
-        0,
+        435,
         1920,
-        645
+        1080
       ],
       "end_seconds": 2319.0,
       "no_c2_action": false,
@@ -421,7 +421,7 @@
       "source_segment_id": "set-02-block-01-3",
       "start_seconds": 2259.0,
       "status": "rally",
-      "team_side": "far"
+      "team_side": "near"
     },
     {
       "all_c2_actions_checked": true,
@@ -431,9 +431,9 @@
       "coverage_confirmed": true,
       "crop": [
         0,
-        0,
+        435,
         1920,
-        645
+        1080
       ],
       "end_seconds": 3279.0,
       "no_c2_action": false,
@@ -443,7 +443,7 @@
       "source_segment_id": "set-02-block-02-4",
       "start_seconds": 3219.0,
       "status": "rally",
-      "team_side": "far"
+      "team_side": "near"
     },
     {
       "all_c2_actions_checked": true,
@@ -529,15 +529,15 @@
     {
       "crop": [
         0,
-        0,
+        435,
         1920,
-        645
+        1080
       ],
       "end_seconds": 3729.0,
-      "segment_id": "set-02-c2-far",
+      "segment_id": "set-02-c2-near",
       "set_index": 2,
       "start_seconds": 1809.0,
-      "team_side": "far"
+      "team_side": "near"
     },
     {
       "crop": [

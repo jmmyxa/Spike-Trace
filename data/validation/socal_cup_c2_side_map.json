@@ -2,7 +2,7 @@
   "format_version": 1,
   "match_id": "socal-cup-final-2025",
   "mapping_status": "manually-confirmed",
-  "mapping_note": "Manually checked against the source video scoreboard and player positions. Match play begins at 09:20 (560s), set 1 ends at 30:09 (1809s), set 2 ends at 62:09 (3729s), and C2 is near/far/near by set. These boundaries separate rallies; post-set movement remains subject to rally-status review.",
+  "mapping_note": "Manually verified against source video frames across all 3 sets (Set 1 1472s, Set 2 2296s/3255s, Set 3 4010s). Match play begins at 09:20 (560s), set 1 ends at 30:09 (1809s), set 2 ends at 62:09 (3729s). USAV juniors do not switch sides between sets: C2 Attack (black camo + #99 orange libero) stays on near/near/near across all 3 sets.",
   "set_intervals": [
     {"set_index": 1, "start_seconds": 560.0, "end_seconds": 1809.0},
     {"set_index": 2, "start_seconds": 1809.0, "end_seconds": 3729.0},
@@ -10,7 +10,7 @@
   ],
   "side_intervals": [
     {"segment_id": "set-01-c2-near", "set_index": 1, "start_seconds": 560.0, "end_seconds": 1809.0, "team_side": "near", "crop": [0, 435, 1920, 1080]},
-    {"segment_id": "set-02-c2-far", "set_index": 2, "start_seconds": 1809.0, "end_seconds": 3729.0, "team_side": "far", "crop": [0, 0, 1920, 645]},
+    {"segment_id": "set-02-c2-near", "set_index": 2, "start_seconds": 1809.0, "end_seconds": 3729.0, "team_side": "near", "crop": [0, 435, 1920, 1080]},
     {"segment_id": "set-03-c2-near", "set_index": 3, "start_seconds": 3729.0, "end_seconds": 4910.066666666667, "team_side": "near", "crop": [0, 435, 1920, 1080]}
   ]
 }
