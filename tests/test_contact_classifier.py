@@ -12,11 +12,13 @@ from spiketrace.cli import build_parser, run_command
 from spiketrace.contact_classifier import (
     CONTACT_ACTION_LABELS,
     CONTACT_FEATURE_DIM,
+    ViterbiConfig,
     classify_contacts_to_events,
     extract_contact_features,
     load_contact_classifier,
     save_contact_classifier,
     train_contact_classifier,
+    viterbi_decode_contact_sequence,
 )
 from spiketrace.contacts import BallContact, write_contacts_json
 from spiketrace.court import calibrate_court, save_court_calibration
@@ -157,6 +159,83 @@ class ContactClassifierTests(unittest.TestCase):
             ev_payload = json.loads((out_dir / "events.json").read_text(encoding="utf-8"))
             self.assertEqual(ev_payload["event_count"], 1)
             self.assertTrue((out_dir / "events.csv").is_file())
+
+    def test_viterbi_snaps_123_possession_and_enforces_court_zone_priors(self) -> None:
+        # Three consecutive touches 1.0s apart in front/mid court:
+        # [0:serve, 1:underhand_pass, 2:set, 3:attack, 4:block]
+        # Ambiguous emissions: touch 1 slightly prefers pass, touch 2 ambiguous (pass/set), touch 3 ambiguous (set/attack)
+        probs = np.array(
+            [
+                [0.25, 0.45, 0.10, 0.10, 0.10],  # t=10.0s mid-court -> pass (not serve!)
+                [0.05, 0.38, 0.37, 0.10, 0.10],  # t=11.0s front-court -> Viterbi snaps to SET!
+                [0.05, 0.10, 0.36, 0.39, 0.10],  # t=12.0s net-zone -> Viterbi snaps to ATTACK!
+            ],
+            dtype=np.float32,
+        )
+        timestamps = [10.0, 11.0, 12.0]
+        court_xys = [(4.5, 14.0), (4.5, 11.0), (4.5, 10.0)]  # dist from net: 5m, 2m, 1m
+        path = viterbi_decode_contact_sequence(
+            probs, timestamps, court_xys, config=ViterbiConfig(transition_weight=0.8)
+        )
+        decoded = [CONTACT_ACTION_LABELS[i] for i in path]
+        self.assertEqual(decoded, ["underhand_pass", "set", "attack"])
+
+        # Front-court false serve should be suppressed; back-court false block should be suppressed
+        probs_zone = np.array(
+            [
+                [0.48, 0.42, 0.04, 0.03, 0.03],  # at y=10.0m (1m from net) -> cannot be serve!
+                [0.05, 0.42, 0.04, 0.03, 0.46],  # at y=16.5m (7.5m from net) -> cannot be block!
+            ],
+            dtype=np.float32,
+        )
+        path_zone = viterbi_decode_contact_sequence(
+            probs_zone, [1.0, 10.0], [(4.5, 10.0), (4.5, 16.5)], config=ViterbiConfig(transition_weight=0.8)
+        )
+        self.assertNotEqual(CONTACT_ACTION_LABELS[path_zone[0]], "serve")
+        self.assertNotEqual(CONTACT_ACTION_LABELS[path_zone[1]], "block")
+
+    def test_multimodal_fusion_overrides_when_visual_weight_dominates(self) -> None:
+        cal = _simple_cal()
+        rng = np.random.default_rng(1)
+        x_mat = rng.normal(0.0, 1.0, size=(15, CONTACT_FEATURE_DIM)).astype(np.float32)
+        labels = list(CONTACT_ACTION_LABELS) * 3
+        bundle = train_contact_classifier(x_mat, labels, hidden_dim=8, num_seeds=1, epochs=5)
+
+        n = 60
+        cache = BallPoseSegmentCache(
+            timestamps=np.arange(n, dtype=np.float64) / 30.0,
+            eff_fps=30.0,
+            pose_stride=2,
+            video_width=1920,
+            video_height=1080,
+            ball_v4c=np.full((n, 3), [960.0, 520.0, 0.85], dtype=np.float32),
+            ball_grid=np.zeros((n, 4), dtype=np.float32),
+            ball_ravel=np.zeros((n, 3), dtype=np.float32),
+            pose_boxes=np.zeros((n // 2, 2, 5), dtype=np.float32),
+            pose_kpts=np.zeros((n // 2, 2, 17, 3), dtype=np.float32),
+            ravel_players=np.zeros((n, 24, 6), dtype=np.float32),
+        )
+        contacts = [
+            BallContact(
+                frame_index=30, timestamp_seconds=1.0, team_side="near", score=1.0,
+                dv_px_per_sec=600.0, ball_speed_px_per_sec=400.0, ravel_touch_prob=0.8,
+                ball_player_dist_norm=0.2, ball_xy=(960.0, 520.0),
+                player_bbox_xyxy=(900.0, 480.0, 1020.0, 720.0), player_court_xy=(4.5, 10.5),
+                player_index=0, ball_track_id=0,
+            )
+        ]
+        # Strong visual probability for "attack" (index 3)
+        vis_probs = np.array([[0.01, 0.01, 0.01, 0.96, 0.01]], dtype=np.float32)
+        events, _ = classify_contacts_to_events(
+            contacts, cache, cal, bundle,
+            video_id="vid-mm",
+            visual_probs=vis_probs,
+            visual_weight=0.95,
+            use_viterbi=True,
+            apply_state_machine=True,
+        )
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].action, "attack")
 
 
 if __name__ == "__main__":

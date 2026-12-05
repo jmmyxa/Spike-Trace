@@ -93,7 +93,7 @@ class ContactDiscoveryConfig:
     min_high_air_frames: int = 3
     use_ravel_touch: bool = True
     ravel_touch_threshold_near: float = 0.45
-    ravel_touch_threshold_far: float = 0.08
+    ravel_touch_threshold_far: float = 0.0
     court_x_margin_m: float = 1.2
     court_y_margin_m: float = 2.5
     min_pose_confidence: float = 0.28

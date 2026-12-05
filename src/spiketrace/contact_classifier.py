@@ -14,7 +14,7 @@ from torch import nn
 from .ball_pose import BallPoseSegmentCache, fuse_ball_tracks
 from .constants import UNDERHAND_PASS_LABEL
 from .contacts import BallContact, fit_ball_velocity
-from .court import CourtCalibration
+from .court import COURT_NET_Y_METERS, CourtCalibration
 from .events import (
     ActionEvent,
     RallyStateMachineConfig,
@@ -467,6 +467,100 @@ def load_contact_classifier(checkpoint_path: str | Path) -> ContactClassifierBun
     )
 
 
+@dataclass(frozen=True)
+class ViterbiConfig:
+    """Universal volleyball 1-2-3 possession Viterbi sequence decoding parameters."""
+
+    transition_weight: float = 0.7
+    same_possession_max_gap_seconds: float = 2.3
+    rally_exchange_max_gap_seconds: float = 6.0
+    front_court_serve_penalty_m: float = 5.5
+    baseline_serve_boost_m: float = 7.5
+    back_court_block_penalty_m: float = 3.5
+
+
+def viterbi_decode_contact_sequence(
+    probs: np.ndarray,
+    timestamps: Sequence[float],
+    court_xys: Sequence[tuple[float, float]],
+    *,
+    class_labels: Sequence[str] = CONTACT_ACTION_LABELS,
+    config: ViterbiConfig | None = None,
+) -> list[int]:
+    """Decode a rally contact probability sequence using volleyball 1-2-3 possession grammar.
+
+    Expects ``class_labels`` to contain ``serve``, ``underhand_pass``, ``set``, ``attack``,
+    and ``block`` (other label sets fall back to argmax).
+    """
+    n = len(probs)
+    if n == 0:
+        return []
+    if len(timestamps) != n or len(court_xys) != n:
+        raise ValueError("probs, timestamps, and court_xys must share the same length")
+    label_list = list(class_labels)
+    if label_list != list(CONTACT_ACTION_LABELS):
+        return [int(np.argmax(probs[i])) for i in range(n)]
+
+    cfg = config or ViterbiConfig()
+    tw = float(cfg.transition_weight)
+    log_e = np.log(np.clip(np.asarray(probs, dtype=np.float64), 1e-4, 1.0))
+
+    # Universal within-possession transition log-priors: [serve, underhand_pass, set, attack, block]
+    t_same_poss = np.array(
+        [
+            [-3.0, -0.5, -1.5, -1.5, 0.5],
+            [-3.0, -1.2, 1.2, 0.3, -1.0],
+            [-3.0, -0.8, -1.5, 1.5, -0.8],
+            [-2.5, 0.5, -0.8, -1.5, 0.8],
+            [-2.5, 1.0, 0.4, 0.2, -0.2],
+        ],
+        dtype=np.float64,
+    )
+    t_exchange = np.array(
+        [
+            [-2.0, 0.7, -0.5, -0.4, 0.8],
+            [-2.0, 0.6, -0.4, -0.4, 0.5],
+            [-2.0, 0.6, -0.4, -0.4, 0.5],
+            [-2.0, 0.7, -0.4, -0.4, 0.8],
+            [-2.0, 0.7, -0.4, -0.4, 0.5],
+        ],
+        dtype=np.float64,
+    )
+    start_prior = np.array([0.5, 0.7, -0.4, -0.5, -0.2], dtype=np.float64)
+
+    for idx in range(n):
+        dist_net = abs(float(court_xys[idx][1]) - COURT_NET_Y_METERS)
+        if dist_net < cfg.front_court_serve_penalty_m:
+            log_e[idx, 0] -= 1.8 * tw
+        elif dist_net >= cfg.baseline_serve_boost_m:
+            log_e[idx, 0] += 0.8 * tw
+        if dist_net > cfg.back_court_block_penalty_m:
+            log_e[idx, 4] -= 1.5 * tw
+
+    dp = np.full((n, 5), -1e9, dtype=np.float64)
+    back = np.zeros((n, 5), dtype=np.int32)
+    dp[0] = log_e[0] + tw * start_prior
+    for idx in range(1, n):
+        dt = float(timestamps[idx]) - float(timestamps[idx - 1])
+        if dt <= cfg.same_possession_max_gap_seconds:
+            trans = t_same_poss
+        elif dt <= cfg.rally_exchange_max_gap_seconds:
+            trans = t_exchange
+        else:
+            trans = np.tile(start_prior, (5, 1))
+        for cur_state in range(5):
+            scores = dp[idx - 1] + tw * trans[:, cur_state] + log_e[idx, cur_state]
+            best_prev = int(np.argmax(scores))
+            dp[idx, cur_state] = scores[best_prev]
+            back[idx, cur_state] = best_prev
+
+    path = [int(np.argmax(dp[n - 1]))]
+    for idx in range(n - 1, 0, -1):
+        path.append(int(back[idx, path[-1]]))
+    path.reverse()
+    return path
+
+
 def classify_contacts_to_events(
     contacts: Sequence[BallContact],
     cache: BallPoseSegmentCache,
@@ -478,10 +572,16 @@ def classify_contacts_to_events(
     event_half_window_seconds: float = 0.5,
     ball_window_frames: int = 36,
     pose_window_frames: int = 12,
+    visual_probs: np.ndarray | None = None,
+    visual_weight: float = 0.5,
+    use_viterbi: bool = False,
+    viterbi_config: ViterbiConfig | None = None,
     apply_state_machine: bool = True,
     state_machine_config: RallyStateMachineConfig | None = None,
 ) -> tuple[list[ActionEvent], RallyStateMachineResult | None]:
-    """Classify discovered ``BallContact``s into ``ActionEvent``s and optionally apply the rally state machine."""
+    """Classify discovered ``BallContact``s into ``ActionEvent``s with optional multimodal fusion,
+    1-2-3 possession Viterbi decoding, and rally state machine resolution.
+    """
     if not contacts:
         return [], None
 
@@ -532,9 +632,26 @@ def classify_contacts_to_events(
         feature_rows.append(feat)
 
     probs = bundle.predict_proba(np.stack(feature_rows, axis=0))
+    if visual_probs is not None:
+        v_arr = np.asarray(visual_probs, dtype=np.float32)
+        if v_arr.shape != probs.shape:
+            raise ValueError(f"visual_probs shape {v_arr.shape} does not match classifier probs {probs.shape}")
+        w = float(np.clip(visual_weight, 0.0, 1.0))
+        probs = w * v_arr + (1.0 - w) * probs
+
+    if use_viterbi:
+        cls_indices = viterbi_decode_contact_sequence(
+            probs,
+            [c.timestamp_seconds for c in contacts],
+            [c.player_court_xy for c in contacts],
+            class_labels=bundle.labels,
+            config=viterbi_config,
+        )
+    else:
+        cls_indices = [int(np.argmax(probs[i])) for i in range(len(contacts))]
+
     raw_events: list[ActionEvent] = []
-    for idx_c, (contact, prob_row) in enumerate(zip(contacts, probs, strict=True)):
-        cls_idx = int(np.argmax(prob_row))
+    for idx_c, (contact, cls_idx) in enumerate(zip(contacts, cls_indices, strict=True)):
         action_label = bundle.labels[cls_idx]
         if action_label == "background":
             continue
@@ -547,7 +664,7 @@ def classify_contacts_to_events(
                 start_ms=seconds_to_milliseconds(start_s),
                 end_ms=seconds_to_milliseconds(end_s),
                 action=action_label,
-                confidence=float(prob_row[cls_idx]),
+                confidence=float(probs[idx_c, cls_idx]),
                 team_side=contact.team_side,
                 player_number=None,
                 status="predicted",

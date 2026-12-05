@@ -4,16 +4,16 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 
 ## 当前状态（快照）
 
-- **新四层主线已正式落库 `main`**：已落地 `court.py`（4 点 `9m×18m` 球场单应性标定）、`ball_pose.py`（`VballNetV4c`/`GridV2b` + `RAVEL-VB-013` + `YOLO-Pose` 抽取与融合缓存）、`contacts.py`（平滑飞行轨 + 去重力物理拐点 + `9m×18m` 场内球员 + `RAVEL Touch` 联合触球发现）和 `contact_classifier.py`（28 维 `9m×18m` 球+骨骼轻量分类器 + 回合状态机），并提供 `calibrate-court` / `extract-ball-pose` / `detect-contacts` / `predict-contacts` 四个 CLI 命令。
+- **新四层主线已正式落库 `main`（含多模态紧致裁剪与 1-2-3 回合 Viterbi 解码）**：已落地 `court.py`（4 点 `9m×18m` 球场单应性标定）、`ball_pose.py`（`VballNetV4c`/`GridV2b` + `RAVEL-VB-013` + `YOLO-Pose` 抽取与融合缓存）、`contacts.py`（平滑飞行轨 + 去重力物理拐点 + `9m×18m` 场内球员 + `RAVEL Touch` 联合触球发现）、`contact_classifier.py`（28 维 `9m×18m` 球+骨骼轻量分类器 + 1-2-3 触球 Viterbi 序列解码 + 回合状态机）和 `player_crop_classifier.py`（10× 触球人紧致裁剪 `R3D-18` 多模态视觉分类器），并提供 `calibrate-court` / `extract-ball-pose` / `detect-contacts` / `predict-contacts` 四个 CLI 命令。
 - **已完成与实测基线（同一锁定 SoCal 6 分钟 / 27 动作独立 `val`，零新增标注）**：
-  - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景）。
-  - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`。
-  - 旧 214 条两场 R3D-18 对照（33M 参数）：全 360 秒滑窗 Event Macro F1 停在 `0.208`（6 类视觉 + 状态机，`tIoU0.5=0.139`）至 `0.266`（7 类 `thr=0.35`，`tIoU0.5=0.094`）。
-  - **新四层主线端到端实测（零新增标注、1.1K 参数零 RGB 分类器）**：
-    - 排球检出率：单帧 YOLO `9.0%` → 多帧 `VballNetV4c` `72.4%`（`0/27` 全盲）→ 三模型融合 **`81.8%`**（提升 **9.1 倍**）；`YOLO11s-Pose` 跨场馆检出率 **`88.2%`**。
-    - 零训练触球发现（AND 联合门控）：从 900 滑窗压缩至 **30 条 C2 触球候选**（真值 27 条），**Contact Precision `63.3%` / Recall `70.4%` / Contact F1 `0.667`**。
-    - 完整 360 秒端到端：**Event Macro F1 = `0.297`**（+42.6% vs 6 类 R3D-18）、**tIoU≥0.5 Macro F1 = `0.177`**（+88.5% vs 7 类 R3D-18）、总计数误差腰斩至 **`5`**，**首次在陌生球馆实现六类动作全部破零**（`ser 0.44 / dig 0.40 / att 0.29 / set 0.25 / rec 0.20 / blo 0.20`）。
-- **下一步**：围绕已落库的新四层主线拉升实用精度（目标 Event Macro F1 `0.65–0.75+`）：(1) `RAVEL-VB-013` 重叠滑窗 + 双边球权交替过滤把 Contact F1 推向 `0.80+`；(2) Layer 3 融合“触球人局部紧致裁剪视觉特征 + 30fps 球轨骨骼时序 + 回合 1-2-3 触球语法解码”，再通过 `review-web` 高效补充 300–500 条精准对齐触球样本；(3) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
+  - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（六类全覆盖 27 条 C2 动作 + 333 秒背景）。*排查发现：原 `socal_cup_c2_side_map.json` 误将第 2 局标为 `far`，实查视频帧证实美国青少年赛事局间不换边，C2 Attack 三局均在 `near` 半场。*
+  - 旧 90 条单场 R3D-18 bootstrap：Event Macro F1 = `0.000`；旧 214 条全半场 R3D-18 最优 Event Macro F1 = `0.266`（`tIoU0.5=0.094`）。
+  - **新四层主线端到端实测（仅 111 条旧正样本、零 SoCal 标注）**：
+    - 排球检出率：单帧 YOLO `9.0%` → 三模型融合 **`81.8%`**（提升 **9.1 倍**）；`YOLO11s-Pose` 跨场馆检出率 **`88.2%`**。
+    - 零训练触球发现：按原 `near/far/near` 映射 Contact F1 = `0.667`（近半场召回 `17/19 = 89.5%`、Contact F1 = **`0.723`**）；按三局真实 `near` 半场召回飙升至 **`23/27 = 85.2%`**（`receive 5/5`、`set 5/5`、`block 3/3`）。
+    - Layer 3 动作分类（27 条陌生 SoCal 动作）：10× 触球人紧致裁剪 `R3D-18` 准确率跃升至 **`66.7%`**（Macro F1 = **`0.545`**，`serve 0.86 / pass 0.83 / set 0.57 / attack 0.46`），融合 `9m×18m` 球场骨骼 MLP 后 `block` 同步拉升至 **`0.57`**。
+    - 完整 360 秒端到端：多模态融合 + 1-2-3 触球 Viterbi 序列解码刷新全项目纪录（按原锁定 `near/far/near` 映射 Event Macro F1 = **`0.335`**、`TP=11/27`；按真实全 `near` 半场 Event Macro F1 = **`0.349`**、**`TP=14/27`**，`set 0.55 / dig 0.47 / att 0.43 / ser 0.36 / rec 0.29`）。
+- **下一步**：(1) 确认是否更新 `socal_cup_c2_side_map.json` 第 2 局换边标注；(2) 用已落库的 `detect-contacts` 扫 2–3 场新比赛直接喂给 `review-web` 补标 1 轮（+300–500 条精准对齐触球样本），把陌生球馆端到端 Event Macro F1 推上实用级 **`0.65–0.75+`**；(3) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
 - **工作规则**：见 [AGENTS.md](AGENTS.md)；历史变更以 Git log 为准。
 
 ## 确认的技术路线（新主线）
@@ -253,9 +253,10 @@ Spike-Trace/
 │  ├─ ball_pose.py               # 多帧排球追踪（VballNet/RAVEL-VB-013）、YOLO-Pose 抽取、轨迹融合与 .npz 缓存
 │  ├─ cli.py                     # spiketrace 命令入口
 │  ├─ clip_reviewer.py           # 零依赖本地网页切片复核器（HTTP Range + 1-7 快捷键）
-│  ├─ contact_classifier.py      # 28 维 9m×18m 球+骨骼轻量分类器训练/推理与状态机衔接
+│  ├─ contact_classifier.py      # 28 维 9m×18m 球+骨骼轻量分类器、1-2-3 回合 Viterbi 解码与状态机衔接
 │  ├─ contacts.py                # 平滑球轨 + 去重力物理拐点 + 9m×18m 球场 + RAVEL Touch 触球发现器
 │  ├─ court.py                   # 4 点 9m×18m 球场单应性标定、像素/米坐标投影与校验覆盖图
+│  ├─ player_crop_classifier.py  # 10× 触球人紧致裁剪 R3D-18 视觉分类器与多模态概率融合
 │  ├─ rally_truth_reviewer.py    # prediction-blind 36 回合真值网页标注器（实时写入 truth-draft.json）
 │  ├─ constants.py               # 稳定动作标签（7 类语义 + 6 类纯视觉）与格式版本
 │  ├─ domain.py                  # 标注、窗口、事件等数据对象
@@ -294,9 +295,10 @@ Spike-Trace/
 │  ├─ test_active_learning_review_outputs.py # v2 六文件发布、跨文件校验与无覆盖测试
 │  ├─ test_ball_pose.py          # 多帧球轨融合、平滑分段、异常点剔除与 .npz 缓存测试
 │  ├─ test_clip_reviewer.py      # 本地网页切片复核器 Range 流播、API 与断点续标测试
-│  ├─ test_contact_classifier.py # 28 维球+骨骼特征不变性、轻量分类器训练/存取与端到端预测测试
+│  ├─ test_contact_classifier.py # 28 维球+骨骼特征不变性、Viterbi 1-2-3 序列解码、多模态融合与端到端预测测试
 │  ├─ test_contacts.py           # 抛物线去重力防误报、触球拐点发现、场内半场过滤与 CLI 测试
 │  ├─ test_court.py              # 4 点 9m×18m 球场单应性计算、像素/米往返投影与边界校验测试
+│  ├─ test_player_crop_classifier.py # 10× 触球人紧致裁剪框、域消除数据增强与 R3D-18 存取/TTA 推理测试
 │  ├─ test_rally_truth_reviewer.py # prediction-blind 36 回合真值网页标注与真值门禁测试
 │  ├─ test_dual_crop_review.py   # 双裁剪合并、篡改拒绝、规模与 CLI 测试
 │  ├─ test_outputs.py            # inference JSON v2 窗口成员索引输出测试

@@ -445,12 +445,12 @@ def build_parser() -> argparse.ArgumentParser:
     detect_contacts_p.add_argument("--min-ball-speed", type=float, default=250.0)
     detect_contacts_p.add_argument("--max-player-dist", type=float, default=0.95)
     detect_contacts_p.add_argument("--ravel-touch-near", type=float, default=0.45)
-    detect_contacts_p.add_argument("--ravel-touch-far", type=float, default=0.08)
+    detect_contacts_p.add_argument("--ravel-touch-far", type=float, default=0.0)
     detect_contacts_p.add_argument("--no-ravel-touch", action="store_true")
 
     predict_contacts_p = subparsers.add_parser(
         "predict-contacts",
-        help="Classify discovered contacts with a court-normalized Ball+Pose classifier and rally state machine.",
+        help="Classify discovered contacts with court-normalized Ball+Pose (+ optional player-crop R3D-18) and Viterbi/state machine.",
     )
     predict_contacts_p.add_argument("contacts_json", type=Path)
     predict_contacts_p.add_argument("cache_npz", type=Path)
@@ -458,6 +458,12 @@ def build_parser() -> argparse.ArgumentParser:
     predict_contacts_p.add_argument("checkpoint", type=Path)
     predict_contacts_p.add_argument("output_dir", type=Path)
     predict_contacts_p.add_argument("--video-id", required=True)
+    predict_contacts_p.add_argument("--video", type=Path, help="Optional source video for tight player-crop visual fusion.")
+    predict_contacts_p.add_argument("--player-crop-checkpoint", type=Path, help="Optional PlayerCropClassifierBundle .pt checkpoint.")
+    predict_contacts_p.add_argument("--visual-weight", type=float, default=0.5)
+    predict_contacts_p.add_argument("--viterbi", action="store_true", help="Enable 1-2-3 possession Viterbi sequence decoding.")
+    predict_contacts_p.add_argument("--viterbi-weight", type=float, default=0.7)
+    predict_contacts_p.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     predict_contacts_p.add_argument("--model-version", default="ball-pose-court-v1")
     predict_contacts_p.add_argument("--event-half-window", type=_positive_float, default=0.5)
     predict_contacts_p.add_argument("--no-state-machine", action="store_true")
@@ -928,6 +934,7 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
 
         from .ball_pose import load_ball_pose_cache
         from .contact_classifier import (
+            ViterbiConfig,
             classify_contacts_to_events,
             load_contact_classifier,
         )
@@ -939,6 +946,29 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
         cache = load_ball_pose_cache(args.cache_npz)
         calibration = load_court_calibration(args.court_json)
         bundle = load_contact_classifier(args.checkpoint)
+
+        visual_probs = None
+        if args.player_crop_checkpoint is not None:
+            if args.video is None:
+                raise ValueError("--video is required when --player-crop-checkpoint is provided")
+            from .player_crop_classifier import (
+                extract_player_crop_clips,
+                load_player_crop_classifier,
+                predict_player_crop_proba,
+            )
+
+            crop_bundle = load_player_crop_classifier(args.player_crop_checkpoint)
+            clips = extract_player_crop_clips(
+                args.video,
+                contacts,
+                num_frames=crop_bundle.num_frames,
+                image_size=crop_bundle.image_size,
+            )
+            visual_probs = predict_player_crop_proba(
+                crop_bundle, clips, device=args.device
+            )
+
+        viterbi_cfg = ViterbiConfig(transition_weight=args.viterbi_weight) if args.viterbi else None
         events, sm_result = classify_contacts_to_events(
             contacts,
             cache,
@@ -947,6 +977,10 @@ def run_command(args: argparse.Namespace) -> dict[str, object]:
             video_id=args.video_id,
             model_version=args.model_version,
             event_half_window_seconds=args.event_half_window,
+            visual_probs=visual_probs,
+            visual_weight=args.visual_weight,
+            use_viterbi=args.viterbi,
+            viterbi_config=viterbi_cfg,
             apply_state_machine=not args.no_state_machine,
         )
         out_dir = args.output_dir.expanduser().resolve()
