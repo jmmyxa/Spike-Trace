@@ -73,7 +73,8 @@ Spike-Trace/
 │  │  ├─ tracker.py              # 固定机位 YOLO-Pose + BoT-SORT 与 CIE-LAB 色度纯度切分
 │  │  ├─ ocr.py                  # 可插拔 RapidDet + PARSeq / RapidOCR 球衣号码识别
 │  │  ├─ numbers.py              # 多帧 OCR 归一化与保守门禁聚合
-│  │  ├─ pipeline.py             # 轨迹身份解析、OCR 跳变切分、同帧冲突降级与结果导出
+│  │  ├─ pipeline.py             # 轨迹身份解析、OCR 跳变切分、同帧冲突降级、逐帧轨迹与结果导出
+│  │  ├─ actor.py                # VballNet 球轨 + 2D Pose 主动作人归属（支持 BallContact 框直连与事件窗口判别）
 │  │  ├─ review.py               # 本地交互身份复核服务与原子保存 identity_reviews.json
 │  │  ├─ review_ui.html          # 身份复核网页界面（零外部依赖）
 │  │  └─ events.py               # 已确认我方身份到 ActionEvent 的旁路关联
@@ -87,6 +88,7 @@ Spike-Trace/
    ├─ review_identity.py         # 启动本地球员身份/OCR 交互复核窗口
    ├─ run_identity_benchmark_batch.py # 跨比赛批量身份 OCR 基准与审计
    ├─ audit_action_identity_join.py   # 动作事件与权威身份轨迹旁路联调审计
+   ├─ run_primary_actor_audit.py      # VballNet 球轨 + Pose 主动作人归属实拍验证与可视化核对
    ├─ generate_smoke_dataset.py  # 人工图形冒烟视频生成
    └─ *_review*.mjs              # Rangitoto / 主动学习工作簿构建、校验与测试脚本
 ```

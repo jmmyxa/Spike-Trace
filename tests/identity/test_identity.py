@@ -10,6 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
+from spiketrace.ball_pose import BallPoseSegmentCache
+from spiketrace.contacts import BallContact
 from spiketrace.domain import ActionEvent
 from spiketrace.identity import (
     FrameOcrPrediction,
@@ -20,10 +22,13 @@ from spiketrace.identity import (
     PureTrackSegment,
     TeamColorProfile,
     Track,
+    TrackBoxSample,
     TrackedFrameObservation,
+    TrackSpatialHistory,
     aggregate_number_candidates,
     apply_identity_assignments,
     apply_identity_reviews,
+    apply_primary_actor_assignments,
     build_identity_results_payload,
     classify_jersey_team,
     create_review_server,
@@ -31,7 +36,9 @@ from spiketrace.identity import (
     extract_jersey_digits,
     extract_torso_roi,
     find_ocr_number_split_timestamps,
+    match_contact_to_track,
     resolve_concurrent_number_conflicts,
+    resolve_primary_actors_for_events,
     resolve_track_identities,
     select_top_ocr_frames,
     split_track_by_purity,
@@ -662,3 +669,215 @@ class IdentityReviewWorkbenchTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=2)
+
+
+class PrimaryActorResolverTests(unittest.TestCase):
+    def _make_spatial_track(
+        self,
+        tid: str,
+        number: str,
+        box: tuple[float, float, float, float],
+        *,
+        conf: float = 0.90,
+        timestamps_ms: list[int],
+    ) -> TrackSpatialHistory:
+        assignment = IdentityAssignment(
+            track_id=tid,
+            start_ms=timestamps_ms[0],
+            end_ms=timestamps_ms[-1],
+            court_side="near",
+            team="target",
+            identity_ref=f"usa:{number}",
+            number=number,
+            identity_status="confirmed",
+            number_status="confirmed",
+            assignment_confidence=conf,
+            number_confidence=conf,
+            visibility_state="back_only",
+        )
+        return TrackSpatialHistory(
+            track_id=tid,
+            assignment=assignment,
+            samples=tuple(TrackBoxSample(ts, box) for ts in timestamps_ms),
+        )
+
+    def test_match_contact_to_track_links_player_bbox_to_jersey_number(self):
+        ts = [1000, 1066, 1133, 1200]
+        trk_11 = self._make_spatial_track("trk_11", "11", (200.0, 200.0, 280.0, 420.0), timestamps_ms=ts)
+        trk_22 = self._make_spatial_track("trk_22", "22", (600.0, 250.0, 680.0, 460.0), timestamps_ms=ts)
+        contact = BallContact(
+            frame_index=3,
+            timestamp_seconds=1.10,
+            team_side="near",
+            score=2.5,
+            dv_px_per_sec=900.0,
+            ball_speed_px_per_sec=700.0,
+            ravel_touch_prob=0.82,
+            ball_player_dist_norm=0.22,
+            ball_xy=(235.0, 195.0),
+            player_bbox_xyxy=(204.0, 198.0, 282.0, 418.0),
+            player_court_xy=(3.5, 11.0),
+            player_index=0,
+            ball_track_id=1,
+        )
+        resolved = match_contact_to_track(contact, [trk_11, trk_22], action="attack")
+        self.assertEqual(resolved.status, "confirmed")
+        self.assertEqual(resolved.player_number, "11")
+        self.assertEqual(resolved.selected_track_id, "trk_11")
+
+    def test_vballnet_ball_and_pose_picks_actual_hitter_over_higher_ocr_conf_teammate(self):
+        # 30 frames (1.0s to 2.0s at 30 fps); ball flies into #11 at t=1.5s and rebounds
+        n = 31
+        ts_sec = np.linspace(1.0, 2.0, n, dtype=np.float64)
+        ts_ms = [round(t * 1000.0) for t in ts_sec]
+        w, h = 1280, 720
+
+        # #22 (libero) has HIGHER OCR conf (0.99) far away; #11 has lower OCR conf (0.80) at contact
+        box_11 = (300.0, 240.0, 380.0, 440.0)
+        box_22 = (820.0, 340.0, 900.0, 540.0)
+        trk_11 = self._make_spatial_track("trk_11", "11", box_11, conf=0.80, timestamps_ms=ts_ms)
+        trk_22 = self._make_spatial_track("trk_22", "22", box_22, conf=0.99, timestamps_ms=ts_ms)
+
+        ball_v4c = np.zeros((n, 3), dtype=np.float32)
+        for i in range(n):
+            if i <= 15:
+                # Approaching #11's raised wrist at (340, 225)
+                bx = 160.0 + (340.0 - 160.0) * (i / 15.0)
+                by = 120.0 + (225.0 - 120.0) * (i / 15.0)
+            else:
+                # Spiked sharply back across the net after frame 15
+                frac = (i - 15) / 15.0
+                bx = 340.0 - 320.0 * frac
+                by = 225.0 + 260.0 * frac
+            ball_v4c[i] = [bx, by, 0.92]
+
+        pose_boxes = np.zeros((n, 2, 5), dtype=np.float32)
+        pose_kpts = np.zeros((n, 2, 17, 3), dtype=np.float32)
+        for i in range(n):
+            pose_boxes[i, 0] = [*box_11, 0.95]
+            pose_boxes[i, 1] = [*box_22, 0.95]
+            # #11 has wrist raised above shoulder near (340, 225)
+            pose_kpts[i, 0, 5] = [325.0, 280.0, 0.9]
+            pose_kpts[i, 0, 6] = [355.0, 280.0, 0.9]
+            pose_kpts[i, 0, 9] = [340.0, 225.0, 0.9]
+            pose_kpts[i, 0, 10] = [345.0, 230.0, 0.9]
+            # #22 stands far away
+            pose_kpts[i, 1, 5] = [845.0, 390.0, 0.9]
+            pose_kpts[i, 1, 9] = [855.0, 430.0, 0.9]
+
+        cache = BallPoseSegmentCache(
+            timestamps=ts_sec,
+            eff_fps=30.0,
+            pose_stride=1,
+            video_width=w,
+            video_height=h,
+            ball_v4c=ball_v4c,
+            ball_grid=np.zeros((n, 4), dtype=np.float32),
+            ball_ravel=np.zeros((n, 3), dtype=np.float32),
+            pose_boxes=pose_boxes,
+            pose_kpts=pose_kpts,
+            ravel_players=np.zeros((n, 1, 6), dtype=np.float32),
+        )
+        evt = ActionEvent(
+            video_id="usa-germany",
+            event_id="evt_attack_01",
+            start_ms=1100,
+            end_ms=1900,
+            action="attack",
+            confidence=0.95,
+            team_side="near",
+            player_number=None,
+            status="confirmed",
+            model_version="test-v1",
+        )
+        [actor] = resolve_primary_actors_for_events([evt], [trk_11, trk_22], cache)
+        self.assertEqual(actor.status, "confirmed")
+        self.assertEqual(actor.player_number, "11")
+        self.assertLess(actor.candidates[0].min_ball_dist_norm, 0.15)
+        self.assertGreater(actor.candidates[0].peak_dv_px_per_sec, 400.0)
+
+        [joined] = apply_primary_actor_assignments([evt], [actor])
+        self.assertEqual(joined.player_number, "11")
+        self.assertEqual(joined.action, "attack")
+        self.assertEqual(joined.start_ms, 1100)
+
+    def test_ambiguous_when_two_teammates_equally_close_to_ball(self):
+        n = 15
+        ts_sec = np.linspace(1.0, 1.5, n, dtype=np.float64)
+        ts_ms = [round(t * 1000.0) for t in ts_sec]
+        # Two double-blockers standing side-by-side equidistant from the ball
+        trk_08 = self._make_spatial_track("trk_08", "8", (400.0, 200.0, 480.0, 400.0), timestamps_ms=ts_ms)
+        trk_19 = self._make_spatial_track("trk_19", "19", (500.0, 200.0, 580.0, 400.0), timestamps_ms=ts_ms)
+        ball_v4c = np.zeros((n, 3), dtype=np.float32)
+        ball_v4c[:, 0] = 490.0  # Dead center between #8 and #19
+        ball_v4c[:, 1] = 240.0
+        ball_v4c[:, 2] = 0.90
+        cache = BallPoseSegmentCache(
+            timestamps=ts_sec,
+            eff_fps=30.0,
+            pose_stride=1,
+            video_width=1280,
+            video_height=720,
+            ball_v4c=ball_v4c,
+            ball_grid=np.zeros((n, 4), dtype=np.float32),
+            ball_ravel=np.zeros((n, 3), dtype=np.float32),
+            pose_boxes=np.zeros((n, 1, 5), dtype=np.float32),
+            pose_kpts=np.zeros((n, 1, 17, 3), dtype=np.float32),
+            ravel_players=np.zeros((n, 1, 6), dtype=np.float32),
+        )
+        evt = ActionEvent(
+            video_id="usa-germany",
+            event_id="evt_block_01",
+            start_ms=1050,
+            end_ms=1450,
+            action="block",
+            confidence=0.9,
+            team_side="near",
+            player_number=None,
+            status="confirmed",
+            model_version="test-v1",
+        )
+        [actor] = resolve_primary_actors_for_events([evt], [trk_08, trk_19], cache)
+        self.assertEqual(actor.status, "ambiguous")
+        self.assertIsNone(actor.player_number)
+        [joined] = apply_primary_actor_assignments([evt], [actor])
+        self.assertIsNone(joined.player_number)
+
+    def test_block_rejects_floor_bounce_below_player_waist(self):
+        n = 15
+        ts_sec = np.linspace(1.0, 1.5, n, dtype=np.float64)
+        ts_ms = [round(t * 1000.0) for t in ts_sec]
+        # Player box y=450..650; ball bounces on floor near shoes at y=620 (below waist!)
+        trk_02 = self._make_spatial_track("trk_02", "2", (450.0, 450.0, 530.0, 650.0), timestamps_ms=ts_ms)
+        ball_v4c = np.zeros((n, 3), dtype=np.float32)
+        ball_v4c[:, 0] = 490.0
+        ball_v4c[:, 1] = 620.0
+        ball_v4c[:, 2] = 0.92
+        cache = BallPoseSegmentCache(
+            timestamps=ts_sec,
+            eff_fps=30.0,
+            pose_stride=1,
+            video_width=1280,
+            video_height=720,
+            ball_v4c=ball_v4c,
+            ball_grid=np.zeros((n, 4), dtype=np.float32),
+            ball_ravel=np.zeros((n, 3), dtype=np.float32),
+            pose_boxes=np.zeros((n, 1, 5), dtype=np.float32),
+            pose_kpts=np.zeros((n, 1, 17, 3), dtype=np.float32),
+            ravel_players=np.zeros((n, 1, 6), dtype=np.float32),
+        )
+        evt = ActionEvent(
+            video_id="usa-germany",
+            event_id="evt_block_floor",
+            start_ms=1050,
+            end_ms=1450,
+            action="block",
+            confidence=0.9,
+            team_side="near",
+            player_number=None,
+            status="confirmed",
+            model_version="test-v1",
+        )
+        [actor] = resolve_primary_actors_for_events([evt], [trk_02], cache)
+        self.assertEqual(actor.status, "unresolved")
+        self.assertIsNone(actor.player_number)

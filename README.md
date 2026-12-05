@@ -8,8 +8,8 @@ Spike-Trace 是一个面向排球比赛视频的本地分析软件。长期目�
 - **独立验证基线（锁定 SoCal 6 分钟 / 27 动作 `val`，零新增标注）**：
   - 锁定金标准：`data/validation/socal_cup_c2_validation.json`/`.csv`（三局均 `near`，通过 `verify-validation-truth` 与 `verify-validation-isolation` 门禁）。
   - 端到端实测（仅 111 条旧正样本、零 SoCal 标注）：三模型融合排球检出率 **`81.8%`**、`YOLO11s-Pose` **`88.2%`**；零训练触球发现召回 **`85.2%`（23/27）**（Contact F1 = `0.657`）；10× 触球人紧致裁剪 `R3D-18` 分类准确率 **`66.7%`**（Macro F1 = `0.545`）；完整 360 秒端到端多模态融合 + Viterbi 解码达到 **Event Macro F1 = `0.349`、`TP = 14/27（51.9%）`**（旧 214 条全半场 R3D-18 最优仅 `0.266`）。
-- **球员身份旁路流水线已落地 `main`**：包含 `identity/{tracker,ocr,pipeline,review,review_ui.html}`（`yolo11s-pose.pt` + 固定机位 BoT-SORT + CIE-LAB 色度与 OCR 跳变切分 + `RapidDet + PARSeq` 球衣 OCR + 多帧防误确认门禁 + 同帧同号冲突降级）与本地交互复核窗口 `tools/review_identity.py`。跨比赛 7 回合人工核验（55 条已复核轨迹，未触碰 SoCal 验证集）自动确认精确率 **`100.0%`（34/34）**、覆盖率 **`79.1%`（34/43）**（Rangitoto 1080p 近端 `16/16`，覆盖率 `94.1%`）。
-- **下一步**：(1) 用 `detect-contacts` 扫 2–3 场新/未标比赛送入 `spiketrace review-web` 补标 1 轮（+300–500 条精准触球样本），将陌生球馆端到端 Event Macro F1 推上实用级 `0.65–0.75+`；(2) 将触球命中的 `player_bbox_xyxy` 接入 `identity/` 号码归属。
+- **球员身份与主动作人归属已落地 `main`**：包含 `identity/{tracker,ocr,pipeline,actor,review,review_ui.html}`（`yolo11s-pose.pt` + 固定机位 BoT-SORT + CIE-LAB 色度与 OCR 跳变切分 + `RapidDet + PARSeq` 球衣 OCR + 多帧防误确认门禁 + 同帧同号冲突降级 + 逐帧空间轨迹持久化）与本地交互复核窗口 `tools/review_identity.py`。跨比赛 7 回合人工核验（55 条已复核轨迹，未触碰 SoCal 验证集）自动确认精确率 **`100.0%`（34/34）**、覆盖率 **`79.1%`（34/43）**（Rangitoto 1080p 近端 `94.1%`）。新增 `identity/actor.py` 复用 `ball_pose.py`/`contacts.py` 三模型球轨、跨跳变速度拐点、骨骼距离、RAVEL 触球概率与上肢高度/景深重叠门禁，支持 `BallContact.player_bbox_xyxy` 直连与 `ActionEvent` 主动作人归属（美德 16 条真实动作实测 9 条确认、7 条弱信号/缺轨安全退回 `Unknown`，详见 `tools/run_primary_actor_audit.py`）。
+- **下一步**：(1) 用 `detect-contacts` 扫 2–3 场新/未标比赛送入 `spiketrace review-web` 补标 1 轮（+300–500 条精准触球样本），将陌生球馆端到端 Event Macro F1 推上实用级 `0.65–0.75+`；(2) 在 `predict-contacts` 整场推理中串联 `match_contact_to_track` 输出带球员号码的事件账本。
 
 ## 技术路线（四层主线）
 

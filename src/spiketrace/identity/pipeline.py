@@ -56,6 +56,7 @@ class TrackIdentityRecord:
     evidence_frames: tuple[EvidenceFrameRecord, ...]
     body_thumbnail_relpath: str | None = None
     frame_count: int = 0
+    trajectory: tuple[tuple[int, float, float, float, float], ...] = ()
 
 
 def _overlap_ms(start_a: int, end_a: int, start_b: int, end_b: int) -> int:
@@ -430,6 +431,16 @@ def resolve_track_identities(
                 evidence_frames=evidence_records,
                 body_thumbnail_relpath=body_rel,
                 frame_count=seg.frame_count,
+                trajectory=tuple(
+                    (
+                        obs.timestamp_ms,
+                        round(obs.box_xyxy[0], 1),
+                        round(obs.box_xyxy[1], 1),
+                        round(obs.box_xyxy[2], 1),
+                        round(obs.box_xyxy[3], 1),
+                    )
+                    for obs in seg.observations
+                ),
             )
         )
     return final_records
@@ -503,6 +514,9 @@ def build_identity_results_payload(
                 for cand, score in rec.resolution.candidates
             ],
             "body_thumbnail": rec.body_thumbnail_relpath,
+            "trajectory": [
+                [ts, x1, y1, x2, y2] for ts, x1, y1, x2, y2 in rec.trajectory
+            ],
             "evidence_frames": [
                 {
                     "frame_index": ev.frame_index,
