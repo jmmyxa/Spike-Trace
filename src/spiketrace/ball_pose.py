@@ -401,16 +401,17 @@ class RavelVBRunner:
             return players_out, ball_out
 
         stride = self.clip_length if clip_stride is None else max(1, min(int(clip_stride), self.clip_length))
-        pre = [
-            cv2.cvtColor(
-                cv2.resize(frame, (self.input_width, self.input_height), interpolation=cv2.INTER_AREA),
-                cv2.COLOR_BGR2RGB,
+
+        def _prep_frame(frame: np.ndarray) -> np.ndarray:
+            return (
+                cv2.cvtColor(
+                    cv2.resize(frame, (self.input_width, self.input_height), interpolation=cv2.INTER_AREA),
+                    cv2.COLOR_BGR2RGB,
+                )
+                .transpose(2, 0, 1)
+                .astype(np.float32)
+                / 255.0
             )
-            .transpose(2, 0, 1)
-            .astype(np.float32)
-            / 255.0
-            for frame in bgr_frames
-        ]
 
         # Track best confidence per frame when overlapping clips are used
         filled = np.zeros(n, dtype=bool)
@@ -419,10 +420,10 @@ class RavelVBRunner:
             starts.append(max(0, n - self.clip_length))
 
         for start in starts:
-            chunk = pre[start : start + self.clip_length]
-            while len(chunk) < self.clip_length:
-                chunk.append(chunk[-1])
-            clip = np.stack(chunk, axis=0)[None]
+            raw_chunk = list(bgr_frames[start : start + self.clip_length])
+            while len(raw_chunk) < self.clip_length:
+                raw_chunk.append(raw_chunk[-1])
+            clip = np.stack([_prep_frame(f) for f in raw_chunk], axis=0)[None]
             raw_outs = self.session.run(self.output_names, {self.input_name: clip})
             out_map = dict(zip(self.output_names, raw_outs, strict=True))
 
